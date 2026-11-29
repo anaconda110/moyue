@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { APICallError } from 'ai';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { BookDoc } from '@/libs/document';
@@ -274,6 +275,65 @@ describe('runDigestPipeline', () => {
     const mergePrompt = chapterCalls()[0]!;
     expect(mergePrompt).toContain('Part 1/');
     expect(mergePrompt).toContain('Notes about this part of the chapter.');
+  });
+
+  test('reports coverage with a reason for every section that was dropped', async () => {
+    const policyBody = JSON.stringify({
+      error: { message: 'Inappropriate input/output rejected for security reasons' },
+    });
+    generateTextMock.mockImplementation(async ({ prompt }: { prompt: string }) => {
+      if (prompt.includes('"Chapter 2"')) {
+        throw new APICallError({
+          message: 'Bad Request',
+          url: 'http://gateway.test/v1/chat/completions',
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: policyBody,
+          isRetryable: false,
+        });
+      }
+      if (prompt.includes('"Chapter 4"')) return { text: '   ' };
+      return { text: defaultResponder(prompt) };
+    });
+
+    const store = new FakeDigestStore();
+    const result = await run({
+      bookDoc: makeBook(['Alpha text', 'Beta text', '   ', 'Delta text']),
+      store,
+      concurrency: 2,
+    });
+
+    expect(result.coverage).toEqual({
+      total: 4,
+      completed: 1,
+      skipped: 1,
+      failed: [
+        { sectionIndex: 1, reason: 'content-policy' },
+        { sectionIndex: 3, reason: 'empty-response' },
+      ],
+    });
+    // The refused chapter is called once; the empty one is retried by the model layer.
+    expect(prompts().filter((prompt) => prompt.includes('"Chapter 2"'))).toHaveLength(1);
+    expect(prompts().filter((prompt) => prompt.includes('"Chapter 4"'))).toHaveLength(3);
+
+    const refused = result.chapters.find((chapter) => chapter.sectionIndex === 1);
+    expect(refused).toEqual(
+      expect.objectContaining({ status: 'failed', failureReason: 'content-policy' }),
+    );
+    expect(result.book.coverage).toEqual(result.coverage);
+    expect(store.records.get('bookhash:book')).toEqual(
+      expect.objectContaining({ coverage: result.coverage }),
+    );
+  });
+
+  test('counts cached chapters as covered on a second run', async () => {
+    const store = new FakeDigestStore();
+    await run({ store });
+    generateTextMock.mockClear();
+
+    const second = await run({ store });
+
+    expect(second.coverage).toEqual({ total: 3, completed: 3, skipped: 0, failed: [] });
   });
 
   test('refuses to run when AI is disabled', async () => {

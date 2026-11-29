@@ -6,6 +6,7 @@ import type { AISettings } from '../types';
 import { extractTextFromDocument } from '../utils/chunker';
 import { generateBookDigest } from './bookDigest';
 import { generateChapterDigest } from './chapterDigest';
+import { digestFailureReason } from './generate';
 import { generateVolumeDigest } from './volumeDigest';
 import {
   chapterDigestId,
@@ -13,6 +14,8 @@ import {
   isChapterDigestDone,
   type BookDigest,
   type ChapterDigest,
+  type DigestCoverage,
+  type DigestFailureReason,
   type DigestProgress,
   type DigestRecord,
   type VolumeDigest,
@@ -56,6 +59,8 @@ export interface DigestRunResult {
   failedSections: number[];
   /** Sections skipped because their digest was unchanged or they had no text. */
   skippedSections: number[];
+  /** How much of the book the digest actually covers, with per-section reasons. */
+  coverage: DigestCoverage;
 }
 
 interface SectionTarget {
@@ -127,6 +132,7 @@ function failedChapterDigest(args: {
   contentHash: string;
   model: string;
   error: string;
+  failureReason: DigestFailureReason;
   createdAt: number;
 }): ChapterDigest {
   const now = Date.now();
@@ -139,6 +145,7 @@ function failedChapterDigest(args: {
     contentHash: args.contentHash,
     status: 'failed',
     error: args.error,
+    failureReason: args.failureReason,
     summary: '',
     characters: [],
     events: [],
@@ -186,7 +193,9 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
 
   const chapters = new Map<number, ChapterDigest>();
   const failedSections: number[] = [];
+  const failedReasons = new Map<number, DigestFailureReason>();
   const skippedSections: number[] = [];
+  const noTextSections: number[] = [];
   let chaptersDone = 0;
   emit(options.onProgress, { phase: 'chapter', done: 0, total: targets.length });
 
@@ -200,6 +209,7 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
       const text = extractTextFromDocument(doc);
       if (!text.trim()) {
         skippedSections.push(target.index);
+        noTextSections.push(target.index);
         chaptersDone += 1;
         emit(options.onProgress, { phase: 'chapter', done: chaptersDone, total: targets.length });
         return;
@@ -237,15 +247,18 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
         chapters.set(target.index, digest);
       } catch (error) {
         if (isAbort(error, signal)) throw error;
+        const failureReason = digestFailureReason(error);
         const failure = failedChapterDigest({
           bookHash,
           target,
           contentHash,
           model,
           error: errorMessage(error),
+          failureReason,
           createdAt: stored?.createdAt ?? Date.now(),
         });
         failedSections.push(target.index);
+        failedReasons.set(target.index, failureReason);
         chapters.set(target.index, failure);
         await store.saveDigest(failure).catch(() => {
           // A failed write must not turn a chapter failure into a run failure.
@@ -296,6 +309,15 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
   throwIfAborted(signal);
   emit(options.onProgress, { phase: 'book', done: 0, total: 1 });
 
+  const coverage: DigestCoverage = {
+    total: targets.length,
+    completed: usable.length,
+    skipped: noTextSections.length,
+    failed: [...failedReasons.entries()]
+      .map(([sectionIndex, reason]) => ({ sectionIndex, reason }))
+      .sort((a, b) => a.sectionIndex - b.sectionIndex),
+  };
+
   const book = await generateBookDigest({
     bookHash,
     bookTitle: options.bookTitle,
@@ -305,6 +327,7 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
     model,
     signal,
   });
+  book.coverage = coverage;
   await store.saveDigest(book);
   emit(options.onProgress, { phase: 'book', done: 1, total: 1 });
 
@@ -316,6 +339,7 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
     book,
     failedSections: failedSections.sort((a, b) => a - b),
     skippedSections: skippedSections.sort((a, b) => a - b),
+    coverage,
   };
 }
 

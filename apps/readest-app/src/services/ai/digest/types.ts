@@ -9,6 +9,9 @@
 
 export type DigestKind = 'chapter' | 'volume' | 'book';
 
+/** Why one section produced no digest. Persisted so the UI can explain gaps. */
+export type DigestFailureReason = 'content-policy' | 'empty-response' | 'parse-error' | 'transport';
+
 export interface DigestCharacter {
   name: string;
   change: string;
@@ -41,6 +44,8 @@ export interface ChapterDigest extends DigestBase {
   contentHash: string;
   status: 'complete' | 'failed';
   error?: string;
+  /** Set when `status` is `failed`, so the UI can group the gaps. */
+  failureReason?: DigestFailureReason;
   summary: string;
   characters: DigestCharacter[];
   events: DigestEvent[];
@@ -74,6 +79,8 @@ export interface BookDigest extends DigestBase {
   threads: string[];
   /** Volume digest ids this book digest was built from. */
   volumeIds: string[];
+  /** Filled in by the pipeline; absent on digests stored before coverage existed. */
+  coverage?: DigestCoverage;
 }
 
 export type DigestRecord = ChapterDigest | VolumeDigest | BookDigest;
@@ -87,6 +94,24 @@ export interface DigestProgress {
   total: number;
   /** What is being worked on right now: the chapter or volume label. */
   detail?: string;
+}
+
+/** One section that produced no digest, with the reason it was dropped. */
+export interface DigestCoverageFailure {
+  sectionIndex: number;
+  reason: DigestFailureReason;
+}
+
+/**
+ * How much of the book the digest actually covers. `completed + skipped +
+ * failed.length` equals `total`.
+ */
+export interface DigestCoverage {
+  total: number;
+  completed: number;
+  /** Sections with no extractable text; not failures, just nothing to read. */
+  skipped: number;
+  failed: DigestCoverageFailure[];
 }
 
 export interface ChapterDigestPayload {
@@ -115,11 +140,32 @@ export interface BookDigestPayload {
 /** The model returned something we could not turn into a usable digest. */
 export class DigestParseError extends Error {
   readonly raw: string;
+  readonly reason: DigestFailureReason = 'parse-error';
 
   constructor(message: string, raw = '') {
     super(message);
     this.name = 'DigestParseError';
     this.raw = raw;
+  }
+}
+
+/** The provider answered successfully but with no text (common on safety filters). */
+export class DigestEmptyResponseError extends Error {
+  readonly reason: DigestFailureReason = 'empty-response';
+
+  constructor(message = 'The AI provider returned an empty digest response.') {
+    super(message);
+    this.name = 'DigestEmptyResponseError';
+  }
+}
+
+/** The gateway refused the passage on content-policy grounds; retrying cannot help. */
+export class DigestContentPolicyError extends Error {
+  readonly reason: DigestFailureReason = 'content-policy';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'DigestContentPolicyError';
   }
 }
 

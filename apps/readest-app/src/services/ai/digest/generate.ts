@@ -3,7 +3,12 @@ import { generateText } from 'ai';
 import { getAIProvider } from '../providers';
 import type { AISettings } from '../types';
 import { AI_RETRY_CONFIGS, AI_TIMEOUTS, withRetryAndTimeout } from '../utils/retry';
-import { DigestParseError } from './types';
+import {
+  DigestContentPolicyError,
+  DigestEmptyResponseError,
+  DigestParseError,
+  type DigestFailureReason,
+} from './types';
 
 export const DIGEST_SYSTEM_PROMPT = `You are Readest's book digest engine. You compress a book into a compact, structured digest that is merged with other digests later.
 
@@ -23,26 +28,88 @@ export interface DigestModelCall {
   maxOutputTokens?: number;
 }
 
-/** One model round-trip with the shared timeout and retry policy. */
+/** Gateways phrase content refusals differently; match the common ones. */
+const CONTENT_POLICY_PATTERN =
+  /inappropriate input\/output|content[- ]?(policy|moderation|safety)|security reasons/i;
+
+/**
+ * A 400 that names a content refusal. Some gateways (SenseNova behind newapi)
+ * answer 400 with a code instead of 200-plus-empty, so this must be recognised
+ * before the generic empty-response retry path.
+ */
+export function isDigestContentPolicyError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const statusCode = (error as { statusCode?: number }).statusCode;
+  const responseBody = (error as { responseBody?: string }).responseBody ?? '';
+  if (statusCode !== 400) return CONTENT_POLICY_PATTERN.test(error.message);
+  return CONTENT_POLICY_PATTERN.test(`${error.message}\n${responseBody}`);
+}
+
+/**
+ * Client errors will fail the same way on every attempt. 408/429 are the
+ * exceptions: they are explicitly about trying again later.
+ */
+function isNonRetryableDigestError(error: Error): boolean {
+  if (isDigestContentPolicyError(error)) return true;
+  const statusCode = (error as { statusCode?: number }).statusCode;
+  if (typeof statusCode !== 'number') return false;
+  return statusCode >= 400 && statusCode < 500 && statusCode !== 408 && statusCode !== 429;
+}
+
+/** Map any thrown value onto the stored failure taxonomy. */
+export function digestFailureReason(error: unknown): DigestFailureReason {
+  if (error instanceof DigestContentPolicyError || isDigestContentPolicyError(error)) {
+    return 'content-policy';
+  }
+  if (error instanceof DigestEmptyResponseError) return 'empty-response';
+  if (error instanceof DigestParseError) return 'parse-error';
+  return 'transport';
+}
+
+/**
+ * One model round-trip with the shared timeout and retry policy.
+ *
+ * The empty-response check lives *inside* the retried function so a provider
+ * that intermittently answers 200 with no text (seen with SenseNova) is
+ * retried instead of failing the chapter on the first attempt. Content-policy
+ * refusals opt out of retrying entirely: the same passage will be refused
+ * every time.
+ */
 export async function callDigestModel(call: DigestModelCall): Promise<string> {
   call.signal?.throwIfAborted();
-  const { text } = await withRetryAndTimeout(
-    () =>
-      generateText({
-        model: getAIProvider(call.settings).getModel(),
-        system: DIGEST_SYSTEM_PROMPT,
-        prompt: call.prompt,
-        temperature: 0.1,
-        maxOutputTokens: call.maxOutputTokens ?? 1600,
-        maxRetries: 0,
-        abortSignal: call.signal,
-      }),
-    AI_TIMEOUTS.DIGEST_CALL,
-    AI_RETRY_CONFIGS.CHAT,
-  );
-  const trimmed = text.trim();
-  if (!trimmed) throw new Error('The AI provider returned an empty digest response.');
-  return trimmed;
+  try {
+    return await withRetryAndTimeout(
+      async () => {
+        const { text } = await generateText({
+          model: getAIProvider(call.settings).getModel(),
+          system: DIGEST_SYSTEM_PROMPT,
+          prompt: call.prompt,
+          temperature: 0.1,
+          maxOutputTokens: call.maxOutputTokens ?? 1600,
+          maxRetries: 0,
+          abortSignal: call.signal,
+        });
+        const trimmed = text.trim();
+        if (!trimmed) throw new DigestEmptyResponseError();
+        return trimmed;
+      },
+      AI_TIMEOUTS.DIGEST_CALL,
+      { ...AI_RETRY_CONFIGS.CHAT, shouldRetry: (error) => !isNonRetryableDigestError(error) },
+    );
+  } catch (error) {
+    if (error instanceof DigestContentPolicyError) throw error;
+    if (isDigestContentPolicyError(error)) {
+      const body = (error as { responseBody?: string }).responseBody ?? '';
+      throw new DigestContentPolicyError(
+        `The model gateway refused this passage: ${(body || errorMessage(error)).slice(0, 200)}`,
+      );
+    }
+    throw error;
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function buildRepairPrompt(prompt: string, previous: string, error: string): string {

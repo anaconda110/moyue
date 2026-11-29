@@ -3,6 +3,8 @@ export interface RetryOptions {
   baseDelayMs: number;
   maxDelayMs: number;
   onRetry?: (attempt: number, error: Error) => void;
+  /** Return false to fail fast instead of retrying (e.g. a 4xx the server will never accept). */
+  shouldRetry?: (error: Error) => boolean;
 }
 
 const DEFAULT_RETRY_OPTIONS: RetryOptions = {
@@ -26,6 +28,8 @@ export async function withRetry<T>(
 
       // don't retry on abort
       if (lastError.name === 'AbortError') throw lastError;
+      // callers can opt out for errors that will never succeed on a retry
+      if (opts.shouldRetry?.(lastError) === false) throw lastError;
 
       if (attempt < opts.maxRetries) {
         const delay = Math.min(opts.baseDelayMs * Math.pow(2, attempt), opts.maxDelayMs);
@@ -48,8 +52,13 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message?: string
       const id = setTimeout(() => {
         reject(new Error(message || `Timeout after ${ms}ms`));
       }, ms);
-      // cleanup timeout if promise resolves first
-      promise.finally(() => clearTimeout(id));
+      // Clean up the timer on either outcome. Using `.finally()` here would
+      // create a second rejected promise that nothing awaits, which surfaces
+      // as an unhandled rejection whenever the call fails.
+      void promise.then(
+        () => clearTimeout(id),
+        () => clearTimeout(id),
+      );
     }),
   ]);
 }

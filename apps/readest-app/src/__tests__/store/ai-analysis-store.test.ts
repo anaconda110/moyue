@@ -178,8 +178,14 @@ describe('aiAnalysisStore', () => {
           chapters: [],
           volumes: [],
           book: { id: 'book-hash:book', logline: 'A hero rises.' },
-          failedSections: [],
+          failedSections: [4],
           skippedSections: [],
+          coverage: {
+            total: 5,
+            completed: 4,
+            skipped: 0,
+            failed: [{ sectionIndex: 4, reason: 'content-policy' as const }],
+          },
         };
       },
     );
@@ -201,6 +207,12 @@ describe('aiAnalysisStore', () => {
     const run = useAIAnalysisStore.getState().digestRuns['book-hash'];
     expect(run?.book).toEqual(expect.objectContaining({ logline: 'A hero rises.' }));
     expect(run?.phase).toBe('book');
+    expect(run?.coverage).toEqual(
+      expect.objectContaining({
+        completed: 4,
+        failed: [{ sectionIndex: 4, reason: 'content-policy' }],
+      }),
+    );
     expect(runDigestPipelineMock).toHaveBeenCalledWith(
       expect.objectContaining({
         bookHash: 'book-hash',
@@ -286,6 +298,12 @@ describe('aiAnalysisStore', () => {
         structure: [],
         threads: [],
         volumeIds: [],
+        coverage: {
+          total: 3,
+          completed: 2,
+          skipped: 0,
+          failed: [{ sectionIndex: 2, reason: 'parse-error' }],
+        },
         model: 'm',
         createdAt: 1,
         updatedAt: 2,
@@ -298,6 +316,13 @@ describe('aiAnalysisStore', () => {
     const run = useAIAnalysisStore.getState().digestRuns['book-hash'];
     expect(run?.status).toBe('complete');
     expect(run?.book?.logline).toBe('Stored logline.');
+    // Coverage survives a reload because it is stored on the book digest.
+    expect(run?.coverage).toEqual({
+      total: 3,
+      completed: 2,
+      skipped: 0,
+      failed: [{ sectionIndex: 2, reason: 'parse-error' }],
+    });
   });
 
   test('converts persisted in-flight reports to retryable cancellations on reload', async () => {

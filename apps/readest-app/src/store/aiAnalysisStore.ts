@@ -15,6 +15,7 @@ import { runDigestPipeline } from '@/services/ai/digest/pipeline';
 import type {
   BookDigest,
   ChapterDigest,
+  DigestCoverage,
   DigestPhase,
   VolumeDigest,
 } from '@/services/ai/digest/types';
@@ -36,6 +37,8 @@ export interface DigestRunState {
   volumes: VolumeDigest[];
   book: BookDigest | null;
   failedSections: number[];
+  /** How much of the book the digest covers; null until a run finishes. */
+  coverage: DigestCoverage | null;
   updatedAt: number;
 }
 
@@ -93,6 +96,7 @@ export function emptyDigestRun(): DigestRunState {
     volumes: [],
     book: null,
     failedSections: [],
+    coverage: null,
     updatedAt: 0,
   };
 }
@@ -103,6 +107,7 @@ async function readStoredDigests(bookHash: string): Promise<{
   volumes: VolumeDigest[];
   book: BookDigest | null;
   failedSections: number[];
+  coverage: DigestCoverage | null;
 }> {
   const records = await aiStore.getDigests(bookHash);
   const chapters = records
@@ -119,6 +124,7 @@ async function readStoredDigests(bookHash: string): Promise<{
     failedSections: chapters
       .filter((chapter) => chapter.status === 'failed')
       .map((chapter) => chapter.sectionIndex),
+    coverage: book?.coverage ?? null,
   };
 }
 
@@ -375,6 +381,7 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
               volumes: result.volumes,
               book: result.book,
               failedSections: result.failedSections,
+              coverage: result.coverage,
               updatedAt: Date.now(),
             },
           },

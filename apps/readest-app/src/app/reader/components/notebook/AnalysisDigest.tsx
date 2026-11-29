@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm';
 import {
   AlertTriangleIcon,
   BookOpenIcon,
+  CheckCircle2Icon,
   LayersIcon,
   Loader2Icon,
   PlayIcon,
@@ -16,7 +17,13 @@ import {
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/hooks/useTranslation';
 import type { BookDoc } from '@/libs/document';
-import type { BookDigest, ChapterDigest, VolumeDigest } from '@/services/ai/digest/types';
+import type {
+  BookDigest,
+  ChapterDigest,
+  DigestCoverage,
+  DigestFailureReason,
+  VolumeDigest,
+} from '@/services/ai/digest/types';
 import { useAIAnalysisStore, type DigestRunState } from '@/store/aiAnalysisStore';
 import { useReaderStore } from '@/store/readerStore';
 
@@ -126,16 +133,20 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
   if (run?.status === 'complete' && run.book) {
     return (
       <div className='flex flex-col gap-4'>
+        {run.coverage ? (
+          <CoverageBanner coverage={run.coverage} />
+        ) : (
+          run.failedSections.length > 0 && (
+            <p className='text-warning text-[11px]'>
+              {_('{{count}} chapters failed.', { count: run.failedSections.length })}
+            </p>
+          )
+        )}
         <div className='prose prose-sm dark:prose-invert text-base-content max-w-none break-words'>
           <ReactMarkdown remarkPlugins={[remarkGfm]}>
             {bookDigestMarkdown(run.book, _)}
           </ReactMarkdown>
         </div>
-        {run.failedSections.length > 0 && (
-          <p className='text-warning text-[11px]'>
-            {_('{{count}} chapters failed.', { count: run.failedSections.length })}
-          </p>
-        )}
         <DigestCollections run={run} onJumpToSection={jumpToSection} showVolumes />
       </div>
     );
@@ -166,6 +177,73 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
     </div>
   );
 };
+
+const REASON_KEYS: Record<DigestFailureReason, string> = {
+  'content-policy': '{{count}} sections blocked by content policy',
+  'empty-response': '{{count}} sections returned an empty response',
+  'parse-error': '{{count}} sections could not be parsed',
+  transport: '{{count}} sections failed to call the model',
+};
+
+const REASON_LABELS: Record<DigestFailureReason, string> = {
+  'content-policy': 'content policy',
+  'empty-response': 'empty response',
+  'parse-error': 'unparseable',
+  transport: 'request failed',
+};
+
+function reasonLabel(reason: DigestFailureReason | undefined, _: Translate): string {
+  return reason ? _(REASON_LABELS[reason]) : _('failed');
+}
+
+/**
+ * Says how much of the book the digest actually covers. A digest built from a
+ * filtered or broken subset must never look like a whole-book summary.
+ */
+function CoverageBanner({ coverage }: { coverage: DigestCoverage }) {
+  const _ = useTranslation();
+  const complete = coverage.failed.length === 0 && coverage.skipped === 0;
+  const counts = new Map<DigestFailureReason, number>();
+  for (const failure of coverage.failed) {
+    counts.set(failure.reason, (counts.get(failure.reason) ?? 0) + 1);
+  }
+
+  return (
+    <div
+      className={
+        complete
+          ? 'border-success/30 bg-success/5 text-base-content/70 rounded-lg border px-3 py-2 text-xs leading-5'
+          : 'border-warning/40 bg-warning/10 text-base-content/75 rounded-lg border px-3 py-2 text-xs leading-5'
+      }
+      data-digest-coverage={complete ? 'complete' : 'partial'}
+      role={complete ? undefined : 'status'}
+    >
+      <div className='text-base-content flex items-center gap-1.5 font-medium'>
+        {complete ? (
+          <CheckCircle2Icon className='text-success size-3.5 shrink-0' />
+        ) : (
+          <AlertTriangleIcon className='text-warning size-3.5 shrink-0' />
+        )}
+        <span>
+          {_('Covered {{completed}} of {{total}} sections', {
+            completed: coverage.completed,
+            total: coverage.total,
+          })}
+        </span>
+      </div>
+      {!complete && (
+        <ul className='mt-1 space-y-0.5'>
+          {[...counts.entries()].map(([reason, count]) => (
+            <li key={reason}>{_(REASON_KEYS[reason], { count })}</li>
+          ))}
+          {coverage.skipped > 0 && (
+            <li>{_('{{count}} sections had no extractable text', { count: coverage.skipped })}</li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 function DigestProgress({ run }: { run: DigestRunState }) {
   const _ = useTranslation();
@@ -324,11 +402,16 @@ function ChapterEntry({
       <summary className='text-base-content cursor-pointer px-2.5 py-2 text-xs font-medium'>
         <span className='text-base-content/45 mr-1'>[{chapter.sectionIndex + 1}]</span>
         {chapter.chapterTitle}
-        {failed && <span className='text-warning ml-1'>({_('failed')})</span>}
+        {failed && (
+          <span className='text-warning ml-1'>({reasonLabel(chapter.failureReason, _)})</span>
+        )}
       </summary>
       <div className='border-base-300/60 text-base-content/70 space-y-2 border-t px-2.5 py-2 text-xs leading-5'>
         {failed ? (
-          <p className='text-warning'>{chapter.error || _('Unknown error')}</p>
+          <div className='text-warning space-y-0.5'>
+            <p className='font-medium'>{reasonLabel(chapter.failureReason, _)}</p>
+            <p className='text-base-content/60'>{chapter.error || _('Unknown error')}</p>
+          </div>
         ) : (
           <>
             <p>{chapter.summary}</p>
