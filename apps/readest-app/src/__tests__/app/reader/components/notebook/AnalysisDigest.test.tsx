@@ -1,0 +1,254 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { AnalysisDigest } from '@/app/reader/components/notebook/AnalysisDigest';
+import type { BookDoc } from '@/libs/document';
+import type { BookDigest, ChapterDigest, VolumeDigest } from '@/services/ai/digest/types';
+import type { DigestRunState } from '@/store/aiAnalysisStore';
+
+const h = vi.hoisted(() => ({
+  digestRuns: {} as Record<string, DigestRunState>,
+  loadDigests: vi.fn(async () => {}),
+  goTo: vi.fn(),
+}));
+
+vi.mock('@/store/aiAnalysisStore', () => ({
+  useAIAnalysisStore: (
+    selector: (state: {
+      digestRuns: Record<string, DigestRunState>;
+      loadDigests: typeof h.loadDigests;
+    }) => unknown,
+  ) => selector({ digestRuns: h.digestRuns, loadDigests: h.loadDigests }),
+}));
+
+vi.mock('@/store/readerStore', () => ({
+  useReaderStore: (selector: (state: { getView: () => unknown }) => unknown) =>
+    selector({ getView: () => ({ goTo: h.goTo }) }),
+}));
+
+vi.mock('@/hooks/useTranslation', () => ({
+  useTranslation: () => (key: string, options?: Record<string, string | number>) =>
+    options
+      ? key.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(options[name] ?? ''))
+      : key,
+}));
+
+const bookDoc = {
+  sections: [{ cfi: '/body/0' }, { cfi: '/body/1' }, { cfi: '/body/2' }],
+} as unknown as BookDoc;
+
+const book: BookDigest = {
+  kind: 'book',
+  id: 'bookhash:book',
+  bookHash: 'bookhash',
+  bookTitle: 'Test Book',
+  logline: 'A hero rises against the tide.',
+  themes: ['growth', 'loyalty'],
+  characterArcs: [{ name: 'Mira', change: 'becomes the leader' }],
+  structure: [{ part: 'One', summary: 'the journey begins' }],
+  threads: ['who burned the village'],
+  volumeIds: ['bookhash:volume:0-1'],
+  model: 'digest-model',
+  createdAt: 1,
+  updatedAt: 2,
+};
+
+const volume: VolumeDigest = {
+  kind: 'volume',
+  id: 'bookhash:volume:0-1',
+  bookHash: 'bookhash',
+  from: 0,
+  to: 1,
+  summary: 'The company leaves the valley.',
+  arcs: ['the crossing'],
+  characters: [{ name: 'Mira', change: 'hardens' }],
+  threads: ['the sealed letter'],
+  chapterIds: ['bookhash:chapter:0', 'bookhash:chapter:1'],
+  model: 'digest-model',
+  createdAt: 1,
+  updatedAt: 2,
+};
+
+const chapter: ChapterDigest = {
+  kind: 'chapter',
+  id: 'bookhash:chapter:1',
+  bookHash: 'bookhash',
+  sectionIndex: 1,
+  chapterTitle: 'Chapter Two',
+  contentHash: 'v1-1-10',
+  status: 'complete',
+  summary: 'They cross the river under fire.',
+  characters: [],
+  events: [{ text: 'The bridge burns', importance: 3 }],
+  foreshadowing: { planted: [], paid: [] },
+  quotes: [],
+  model: 'digest-model',
+  createdAt: 1,
+  updatedAt: 2,
+};
+
+const failedChapter: ChapterDigest = {
+  ...chapter,
+  id: 'bookhash:chapter:2',
+  sectionIndex: 2,
+  chapterTitle: 'Chapter Three',
+  status: 'failed',
+  summary: '',
+  error: 'The model did not return JSON.',
+};
+
+function run(overrides: Partial<DigestRunState> = {}): DigestRunState {
+  return {
+    status: 'idle',
+    phase: null,
+    done: 0,
+    total: 0,
+    chapters: [],
+    volumes: [],
+    book: null,
+    failedSections: [],
+    updatedAt: 1,
+    ...overrides,
+  };
+}
+
+function renderDigest(
+  props: Partial<{
+    aiEnabled: boolean;
+    canGenerate: boolean;
+    onGenerate: () => void;
+  }> = {},
+) {
+  const onGenerate = props.onGenerate ?? vi.fn();
+  render(
+    <AnalysisDigest
+      bookKey='bookhash-0'
+      bookHash='bookhash'
+      bookDoc={bookDoc}
+      aiEnabled={props.aiEnabled ?? true}
+      canGenerate={props.canGenerate ?? true}
+      onGenerate={onGenerate}
+    />,
+  );
+  return { onGenerate };
+}
+
+beforeEach(() => {
+  h.digestRuns = {};
+  h.loadDigests.mockClear();
+  h.goTo.mockClear();
+});
+
+afterEach(cleanup);
+
+describe('AnalysisDigest', () => {
+  test('shows the empty state and starts a digest', () => {
+    const onGenerate = vi.fn();
+    renderDigest({ onGenerate });
+
+    expect(screen.getByText('No digest yet')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Generate digest/ }));
+
+    expect(onGenerate).toHaveBeenCalledOnce();
+    expect(h.loadDigests).toHaveBeenCalledWith('bookhash');
+  });
+
+  test('shows chapter progress with the current chapter', () => {
+    h.digestRuns = {
+      bookhash: run({
+        status: 'running',
+        phase: 'chapter',
+        done: 3,
+        total: 10,
+        detail: 'Chapter Four',
+      }),
+    };
+
+    renderDigest();
+
+    expect(screen.getByText('Summarizing chapters...')).toBeTruthy();
+    expect(screen.getByText('3 / 10 chapters')).toBeTruthy();
+    expect(screen.getByText('Chapter Four')).toBeTruthy();
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('30');
+  });
+
+  test('shows volume progress', () => {
+    h.digestRuns = {
+      bookhash: run({ status: 'running', phase: 'volume', done: 0, total: 2, detail: '1–10' }),
+    };
+
+    renderDigest();
+
+    expect(screen.getByText('Merging volumes...')).toBeTruthy();
+    expect(screen.getByText('0 / 2 volumes')).toBeTruthy();
+  });
+
+  test('renders the book digest, volumes and chapters', () => {
+    h.digestRuns = {
+      bookhash: run({
+        status: 'complete',
+        phase: 'book',
+        done: 1,
+        total: 1,
+        book,
+        volumes: [volume],
+        chapters: [chapter, failedChapter],
+        failedSections: [2],
+      }),
+    };
+
+    renderDigest();
+
+    expect(screen.getByText('A hero rises against the tide.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Themes' })).toBeTruthy();
+    expect(screen.getByText('growth')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Character arcs' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Structure' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Open threads' })).toBeTruthy();
+
+    expect(screen.getByText('Chapters 1–2')).toBeTruthy();
+    expect(screen.getByText('The company leaves the valley.')).toBeTruthy();
+    expect(screen.getByText(/Chapter Two/)).toBeTruthy();
+    expect(screen.getByText('They cross the river under fire.')).toBeTruthy();
+    expect(screen.getByText('The model did not return JSON.')).toBeTruthy();
+    expect(screen.getByText('1 chapters failed.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'The bridge burns' }));
+    expect(h.goTo).toHaveBeenCalledWith('/body/1', { focus: true });
+  });
+
+  test('shows a failure with a retry action', () => {
+    h.digestRuns = {
+      bookhash: run({ status: 'error', error: 'Provider unavailable' }),
+    };
+    const onGenerate = vi.fn();
+
+    renderDigest({ onGenerate });
+
+    expect(screen.getByText('Digest failed')).toBeTruthy();
+    expect(screen.getByText('Provider unavailable')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
+
+    expect(onGenerate).toHaveBeenCalledOnce();
+  });
+
+  test('keeps completed chapters after a cancellation', () => {
+    h.digestRuns = {
+      bookhash: run({ status: 'cancelled', chapters: [chapter] }),
+    };
+
+    renderDigest();
+
+    expect(screen.getByText('Digest cancelled')).toBeTruthy();
+    expect(screen.getByText('The digest was cancelled. Completed chapters are kept.')).toBeTruthy();
+    expect(screen.getByText('They cross the river under fire.')).toBeTruthy();
+  });
+
+  test('asks for AI to be enabled when it is off', () => {
+    renderDigest({ aiEnabled: false });
+
+    expect(screen.getByText('Enable AI in Settings')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Generate digest/ })).toBeNull();
+  });
+});

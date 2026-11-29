@@ -85,6 +85,8 @@ export interface DigestProgress {
   phase: DigestPhase;
   done: number;
   total: number;
+  /** What is being worked on right now: the chapter or volume label. */
+  detail?: string;
 }
 
 export interface ChapterDigestPayload {
