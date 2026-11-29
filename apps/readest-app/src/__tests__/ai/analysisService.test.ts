@@ -131,6 +131,19 @@ describe('analysisService', () => {
     );
   });
 
+  test('times out a stalled analysis request instead of waiting forever', async () => {
+    vi.useFakeTimers();
+    try {
+      generateTextMock.mockReturnValue(new Promise(() => {}));
+      const pending = generateAnalysis(createContext());
+      const expectation = expect(pending).rejects.toThrow(/timed out/);
+      await vi.advanceTimersByTimeAsync(180_000);
+      await expectation;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('blocks whole-book analysis when the index is missing', async () => {
     const backend = createBackend({ isIndexed: vi.fn(async () => false) });
 

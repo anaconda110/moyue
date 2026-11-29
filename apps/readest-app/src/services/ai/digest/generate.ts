@@ -88,10 +88,13 @@ export function digestFailureReason(error: unknown): DigestFailureReason {
  */
 export async function callDigestModel(call: DigestModelCall): Promise<string> {
   call.signal?.throwIfAborted();
+  // Build the provider once per call, not once per retry attempt: the
+  // OpenRouter provider caches its structured client on the instance, and
+  // recreating it for every attempt threw that cache away.
+  const provider = getAIProvider(call.settings);
   try {
     return await withRetryAndTimeout(
       async () => {
-        const provider = getAIProvider(call.settings);
         // Reasoning models spend the budget on hidden tokens and can answer
         // with prose; ask for a bare JSON object with thinking off.
         const model = provider.getStructuredModel?.() ?? provider.getModel();

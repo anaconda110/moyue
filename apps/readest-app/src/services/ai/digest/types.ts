@@ -65,6 +65,12 @@ export interface VolumeDigest extends DigestBase {
   threads: string[];
   /** Chapter digest ids this volume was built from. */
   chapterIds: string[];
+  /**
+   * Fingerprint of the model and chapter digests this was built from.
+   * Absent on records written before incremental reuse existed; those are
+   * regenerated once and then carry the hash.
+   */
+  inputHash?: string;
 }
 
 /** The whole book, built from the volume digests. */
@@ -81,6 +87,8 @@ export interface BookDigest extends DigestBase {
   volumeIds: string[];
   /** Filled in by the pipeline; absent on digests stored before coverage existed. */
   coverage?: DigestCoverage;
+  /** Fingerprint of the model and volume digests this was built from. */
+  inputHash?: string;
 }
 
 export type DigestRecord = ChapterDigest | VolumeDigest | BookDigest;
@@ -199,8 +207,34 @@ export function hashContent(text: string): string {
 export function isChapterDigestDone(
   digest: ChapterDigest | undefined,
   contentHash: string,
+  model?: string,
 ): boolean {
-  return digest?.status === 'complete' && digest.contentHash === contentHash;
+  if (digest?.status !== 'complete' || digest.contentHash !== contentHash) return false;
+  // A digest written by another model is stale: switching models in settings
+  // must regenerate chapters, not silently keep the old model's summaries.
+  return model === undefined || digest.model === model;
+}
+
+/**
+ * Fingerprint of everything a volume digest is built from: the model and the
+ * ordered chapter digests. A changed chapter, model or grouping produces a
+ * different hash, so a stored volume is only reused when its inputs match.
+ */
+export function volumeInputHash(model: string, chapters: ChapterDigest[]): string {
+  return hashContent(
+    [model, ...chapters.map((chapter) => `${chapter.id}:${chapter.contentHash}`)].join('\n'),
+  );
+}
+
+/** Fingerprint of everything the whole-book digest is built from. */
+export function bookInputHash(
+  model: string,
+  bookTitle: string,
+  authorName: string | undefined,
+  volumes: VolumeDigest[],
+): string {
+  const inputs = volumes.map((volume) => `${volume.id}:${volume.inputHash ?? volume.updatedAt}`);
+  return hashContent([model, bookTitle, authorName ?? '', ...inputs].join('\n'));
 }
 
 /** Pull a JSON object out of model output, tolerating Markdown fences and prose. */

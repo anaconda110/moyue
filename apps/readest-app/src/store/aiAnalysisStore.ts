@@ -350,6 +350,10 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
           authorName: context.authorName,
           settings: context.settings,
           signal: controller.signal,
+          // An unfinished run resumes and keeps the volumes it already built.
+          // A finished digest is explicitly regenerated, so its merges are
+          // rebuilt from the (possibly unchanged) chapters.
+          reuseMerges: previous?.status !== 'complete',
           onProgress: (progress) => {
             if (digestRunTokens.get(bookHash) !== token) return;
             set((state) => ({

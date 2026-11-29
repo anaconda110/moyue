@@ -173,7 +173,7 @@ describe('runDigestPipeline', () => {
     expect(progress.some((event) => event.phase === 'volume' && event.done === 1)).toBe(true);
   });
 
-  test('skips chapters whose contentHash is unchanged on a second run', async () => {
+  test('skips chapters whose contentHash is unchanged and reuses the merges', async () => {
     const store = new FakeDigestStore();
     await run({ store });
     generateTextMock.mockClear();
@@ -181,11 +181,60 @@ describe('runDigestPipeline', () => {
     const second = await run({ store });
 
     expect(chapterCalls()).toHaveLength(0);
-    // Only the volume and the book are regenerated.
-    expect(generateTextMock).toHaveBeenCalledTimes(2);
+    // Nothing changed, so the stored volume and book are reused too.
+    expect(generateTextMock).not.toHaveBeenCalled();
     expect(second.skippedSections).toEqual([0, 1, 2]);
     expect(second.chapters.every((chapter) => chapter.status === 'complete')).toBe(true);
+    expect(second.volumes[0]?.summary).toBe('One volume of the journey.');
+    expect(second.book.logline).toBe('A hero rises.');
     expect(store.records.size).toBe(5);
+  });
+
+  test('regenerates the merges when the user asks for a fresh digest', async () => {
+    const store = new FakeDigestStore();
+    await run({ store });
+    generateTextMock.mockClear();
+
+    const second = await run({ store, reuseMerges: false });
+
+    expect(chapterCalls()).toHaveLength(0);
+    // The unchanged chapters are kept, but the volume and the book are rewritten.
+    expect(generateTextMock).toHaveBeenCalledTimes(2);
+    expect(second.volumes[0]?.summary).toBe('One volume of the journey.');
+  });
+
+  test('regenerates chapter digests written by a different model', async () => {
+    const store = new FakeDigestStore();
+    await run({ store });
+    for (const record of store.records.values()) {
+      if (record.kind === 'chapter') record.model = 'an-older-model';
+    }
+    generateTextMock.mockClear();
+
+    const second = await run({ store });
+
+    expect(chapterCalls()).toHaveLength(3);
+    expect(second.chapters.every((chapter) => chapter.model !== 'an-older-model')).toBe(true);
+  });
+
+  test('keeps a generated chapter when saving its digest fails', async () => {
+    const store = new FakeDigestStore();
+    const save = store.saveDigest.bind(store);
+    vi.spyOn(store, 'saveDigest').mockImplementation(async (record) => {
+      if (record.kind === 'chapter' && record.sectionIndex === 1) {
+        throw new Error('QuotaExceededError');
+      }
+      await save(record);
+    });
+
+    const result = await run({ store });
+
+    expect(result.failedSections).toEqual([]);
+    expect(result.chapters[1]?.status).toBe('complete');
+    expect(result.chapters[1]?.summary).toBe('The hero leaves home.');
+    expect(result.volumes[0]?.chapterIds).toContain('bookhash:chapter:1');
+    // The in-memory digest is kept even though storage rejected it.
+    expect(store.records.has('bookhash:chapter:1')).toBe(false);
   });
 
   test('retries a malformed chapter reply once before giving up', async () => {

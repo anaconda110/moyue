@@ -5,9 +5,11 @@ import {
   DigestParseError,
   extractJsonObject,
   hashContent,
+  isChapterDigestDone,
   parseBookDigestPayload,
   parseChapterDigestPayload,
   parseVolumeDigestPayload,
+  type ChapterDigest,
 } from '@/services/ai/digest/types';
 
 const chapterPayload = {
@@ -135,5 +137,40 @@ describe('hashContent', () => {
 
   test('changes when the text changes', () => {
     expect(hashContent('chapter one')).not.toBe(hashContent('chapter two'));
+  });
+});
+
+describe('isChapterDigestDone', () => {
+  const digest: ChapterDigest = {
+    kind: 'chapter',
+    id: 'b:chapter:0',
+    bookHash: 'b',
+    sectionIndex: 0,
+    chapterTitle: 'One',
+    contentHash: hashContent('chapter text'),
+    status: 'complete',
+    summary: 'A summary.',
+    characters: [],
+    events: [],
+    foreshadowing: { planted: [], paid: [] },
+    quotes: [],
+    model: 'model-a',
+    createdAt: 1,
+    updatedAt: 2,
+  };
+
+  test('accepts a complete digest from the same model', () => {
+    expect(isChapterDigestDone(digest, hashContent('chapter text'), 'model-a')).toBe(true);
+  });
+
+  test('treats a digest from a different model as stale', () => {
+    expect(isChapterDigestDone(digest, hashContent('chapter text'), 'model-b')).toBe(false);
+  });
+
+  test('treats changed text and failed digests as stale', () => {
+    expect(isChapterDigestDone(digest, hashContent('other text'), 'model-a')).toBe(false);
+    expect(
+      isChapterDigestDone({ ...digest, status: 'failed' }, digest.contentHash, 'model-a'),
+    ).toBe(false);
   });
 });

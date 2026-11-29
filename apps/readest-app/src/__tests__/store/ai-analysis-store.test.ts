@@ -222,6 +222,37 @@ describe('aiAnalysisStore', () => {
     );
   });
 
+  test('reuses completed merges only when resuming an unfinished digest', async () => {
+    runDigestPipelineMock.mockResolvedValue({
+      chapters: [],
+      volumes: [],
+      book: { id: 'book-hash:book', logline: 'A hero rises.' },
+      failedSections: [],
+      skippedSections: [],
+      coverage: { total: 0, completed: 0, skipped: 0, failed: [] },
+    });
+    const { useAIAnalysisStore } = await loadStore();
+    const start = () =>
+      useAIAnalysisStore
+        .getState()
+        .startDigest({ bookDoc, bookHash: 'book-hash', bookTitle: 'Test Book', settings });
+
+    start();
+    await vi.waitFor(() => {
+      expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.status).toBe('complete');
+    });
+    expect(runDigestPipelineMock.mock.calls[0]![0]).toEqual(
+      expect.objectContaining({ reuseMerges: true }),
+    );
+
+    // A finished digest is explicitly regenerated, so the merges are rebuilt.
+    start();
+    await vi.waitFor(() => expect(runDigestPipelineMock).toHaveBeenCalledTimes(2));
+    expect(runDigestPipelineMock.mock.calls[1]![0]).toEqual(
+      expect.objectContaining({ reuseMerges: false }),
+    );
+  });
+
   test('surfaces a digest failure with its message', async () => {
     runDigestPipelineMock.mockRejectedValue(new Error('Provider unavailable'));
     const { useAIAnalysisStore } = await loadStore();
@@ -283,6 +314,16 @@ describe('aiAnalysisStore', () => {
       expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.chapters).toHaveLength(1);
     });
     expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.error).toBeUndefined();
+
+    // Resuming a cancelled run keeps the volumes that already finished.
+    runDigestPipelineMock.mockClear();
+    useAIAnalysisStore
+      .getState()
+      .startDigest({ bookDoc, bookHash: 'book-hash', bookTitle: 'Test Book', settings });
+    await vi.waitFor(() => expect(runDigestPipelineMock).toHaveBeenCalledTimes(1));
+    expect(runDigestPipelineMock.mock.calls[0]![0]).toEqual(
+      expect.objectContaining({ reuseMerges: true }),
+    );
   });
 
   test('loads a stored digest for the book', async () => {

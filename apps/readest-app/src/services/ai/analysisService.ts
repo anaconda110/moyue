@@ -6,6 +6,7 @@ import { getAIProvider } from './providers';
 import { getTopKForChunkCount } from './rag/topK';
 import type { AIAnalysisKind, AIAnalysisSource, AISettings } from './types';
 import { extractTextFromDocument } from './utils/chunker';
+import { AI_TIMEOUTS, withTimeout } from './utils/retry';
 
 const MAX_CHAPTER_CHARS = 28_000;
 const MAX_EVIDENCE_CHARS = 32_000;
@@ -208,15 +209,19 @@ async function generateChapterAnalysis(
     cfi: section.cfi,
   };
 
-  const { text } = await generateText({
-    model: getAIProvider(context.settings).getModel(),
-    system: buildSystemPrompt(language),
-    prompt: buildChapterPrompt(bookTitle, authorName, chapterTitle, 'S1', chapterText, truncated),
-    temperature: 0.2,
-    maxOutputTokens: 2400,
-    maxRetries: 1,
-    abortSignal: signal,
-  });
+  const { text } = await withTimeout(
+    generateText({
+      model: getAIProvider(context.settings).getModel(),
+      system: buildSystemPrompt(language),
+      prompt: buildChapterPrompt(bookTitle, authorName, chapterTitle, 'S1', chapterText, truncated),
+      temperature: 0.2,
+      maxOutputTokens: 2400,
+      maxRetries: 1,
+      abortSignal: signal,
+    }),
+    AI_TIMEOUTS.ANALYSIS_CALL,
+    'The analysis request timed out. Try again or use a faster model.',
+  );
   if (!text.trim()) throw new Error('The AI provider returned an empty chapter analysis.');
 
   return {
@@ -297,15 +302,19 @@ async function generateBookAnalysis(
       : 'The whole indexed book was eligible for retrieval.';
   const coverage = `${sources.length} passages were retrieved across ${queries.length} focused searches. ${spoilerNote}${degraded ? ' Vector search was unavailable for at least one query; text matching supplied part of the evidence.' : ''}`;
 
-  const { text } = await generateText({
-    model: getAIProvider(context.settings).getModel(),
-    system: buildSystemPrompt(language),
-    prompt: buildBookPrompt(context.bookTitle, context.authorName, sources, coverage),
-    temperature: 0.2,
-    maxOutputTokens: 3000,
-    maxRetries: 1,
-    abortSignal: signal,
-  });
+  const { text } = await withTimeout(
+    generateText({
+      model: getAIProvider(context.settings).getModel(),
+      system: buildSystemPrompt(language),
+      prompt: buildBookPrompt(context.bookTitle, context.authorName, sources, coverage),
+      temperature: 0.2,
+      maxOutputTokens: 3000,
+      maxRetries: 1,
+      abortSignal: signal,
+    }),
+    AI_TIMEOUTS.ANALYSIS_CALL,
+    'The analysis request timed out. Try again or use a faster model.',
+  );
   if (!text.trim()) throw new Error('The AI provider returned an empty whole-book analysis.');
 
   return { content: text.trim(), model, sources, coverage };

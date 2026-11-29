@@ -9,9 +9,12 @@ import { generateChapterDigest } from './chapterDigest';
 import { digestFailureReason } from './generate';
 import { generateVolumeDigest } from './volumeDigest';
 import {
+  bookInputHash,
   chapterDigestId,
   hashContent,
   isChapterDigestDone,
+  volumeDigestId,
+  volumeInputHash,
   type BookDigest,
   type ChapterDigest,
   type DigestCoverage,
@@ -43,6 +46,12 @@ export interface DigestPipelineOptions {
   concurrency?: number;
   /** Chapters merged into one volume. Default 10. */
   chaptersPerVolume?: number;
+  /**
+   * Reuse a stored volume/book digest whose inputs are unchanged. Default
+   * true, so resuming a cancelled run only pays for what is missing. Pass
+   * false when the user explicitly asks for a fresh digest.
+   */
+  reuseMerges?: boolean;
   onProgress?: (progress: DigestProgress) => void;
   store?: DigestStore;
 }
@@ -170,9 +179,11 @@ function chunk<T>(items: T[], size: number): T[][] {
  * `chaptersPerVolume` chapters merge into a {@link VolumeDigest}, and the
  * volumes merge into one {@link BookDigest}.
  *
- * Chapters whose stored digest has the same `contentHash` are skipped, so a
- * cancelled or failed run resumes where it stopped. A chapter that still
- * fails is recorded and excluded from its volume; the run continues.
+ * Chapters whose stored digest has the same `contentHash` from the same model
+ * are skipped, and a volume or book digest whose inputs are unchanged is
+ * reused, so a cancelled or failed run resumes where it stopped. A chapter
+ * that still fails is recorded and excluded from its volume; the run
+ * continues.
  */
 export async function runDigestPipeline(options: DigestPipelineOptions): Promise<DigestRunResult> {
   const { bookDoc, bookHash, settings, signal } = options;
@@ -182,13 +193,18 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
   const store = options.store ?? aiStore;
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_DIGEST_CONCURRENCY);
   const chaptersPerVolume = Math.max(1, options.chaptersPerVolume ?? DEFAULT_CHAPTERS_PER_VOLUME);
+  const reuseMerges = options.reuseMerges ?? true;
   const model = getAnalysisChatModelName(settings);
   const targets = collectSections(bookDoc);
 
   const existing = await store.getDigests(bookHash);
   const storedChapters = new Map<number, ChapterDigest>();
+  const storedVolumes = new Map<string, VolumeDigest>();
+  let storedBook: BookDigest | undefined;
   for (const record of existing) {
     if (record.kind === 'chapter') storedChapters.set(record.sectionIndex, record);
+    else if (record.kind === 'volume') storedVolumes.set(record.id, record);
+    else storedBook = record;
   }
 
   const chapters = new Map<number, ChapterDigest>();
@@ -217,7 +233,7 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
 
       const contentHash = hashContent(text);
       const stored = storedChapters.get(target.index);
-      if (stored && isChapterDigestDone(stored, contentHash)) {
+      if (stored && isChapterDigestDone(stored, contentHash, model)) {
         chapters.set(target.index, stored);
         skippedSections.push(target.index);
         chaptersDone += 1;
@@ -243,8 +259,11 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
           signal,
         });
         if (stored) digest.createdAt = stored.createdAt;
-        await store.saveDigest(digest);
+        // Persist separately from generation: a storage failure must not turn
+        // a generated chapter into a failed one or drop it from the volumes
+        // and book built below. The in-memory digest still completes the run.
         chapters.set(target.index, digest);
+        await store.saveDigest(digest).catch(() => undefined);
       } catch (error) {
         if (isAbort(error, signal)) throw error;
         const failureReason = digestFailureReason(error);
@@ -281,30 +300,51 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
   }
 
   const groups = chunk(usable, chaptersPerVolume);
-  const volumes: VolumeDigest[] = [];
   emit(options.onProgress, { phase: 'volume', done: 0, total: groups.length });
 
-  for (const group of groups) {
-    throwIfAborted(signal);
-    emit(options.onProgress, {
-      phase: 'volume',
-      done: volumes.length,
-      total: groups.length,
-      detail: `${group[0]!.sectionIndex + 1}–${group[group.length - 1]!.sectionIndex + 1}`,
-    });
-    const volume = await generateVolumeDigest({
-      bookHash,
-      from: group[0]!.sectionIndex,
-      to: group[group.length - 1]!.sectionIndex,
-      chapters: group,
-      settings,
-      model,
-      signal,
-    });
-    await store.saveDigest(volume);
-    volumes.push(volume);
-    emit(options.onProgress, { phase: 'volume', done: volumes.length, total: groups.length });
-  }
+  // Volumes are independent of each other, so merge them with the same
+  // bounded pool the chapters use instead of one long serial chain.
+  const volumeResults: (VolumeDigest | undefined)[] = new Array(groups.length);
+  let volumesDone = 0;
+  await runPool(
+    groups.map((group, index) => ({ group, index })),
+    concurrency,
+    async ({ group, index }) => {
+      signal?.throwIfAborted();
+      const from = group[0]!.sectionIndex;
+      const to = group[group.length - 1]!.sectionIndex;
+      emit(options.onProgress, {
+        phase: 'volume',
+        done: volumesDone,
+        total: groups.length,
+        detail: `${from + 1}–${to + 1}`,
+      });
+
+      const inputHash = volumeInputHash(model, group);
+      const stored = storedVolumes.get(volumeDigestId(bookHash, from, to));
+      let volume: VolumeDigest;
+      if (reuseMerges && stored?.inputHash === inputHash) {
+        volume = stored;
+      } else {
+        volume = await generateVolumeDigest({
+          bookHash,
+          from,
+          to,
+          chapters: group,
+          settings,
+          model,
+          signal,
+        });
+        volume.inputHash = inputHash;
+        await store.saveDigest(volume).catch(() => undefined);
+      }
+      volumeResults[index] = volume;
+      volumesDone += 1;
+      emit(options.onProgress, { phase: 'volume', done: volumesDone, total: groups.length });
+    },
+    signal,
+  );
+  const volumes = volumeResults.filter((volume): volume is VolumeDigest => volume !== undefined);
 
   throwIfAborted(signal);
   emit(options.onProgress, { phase: 'book', done: 0, total: 1 });
@@ -318,17 +358,25 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
       .sort((a, b) => a.sectionIndex - b.sectionIndex),
   };
 
-  const book = await generateBookDigest({
-    bookHash,
-    bookTitle: options.bookTitle,
-    authorName: options.authorName,
-    volumes,
-    settings,
-    model,
-    signal,
-  });
-  book.coverage = coverage;
-  await store.saveDigest(book);
+  const bookInput = bookInputHash(model, options.bookTitle, options.authorName, volumes);
+  const reusedBook = reuseMerges && storedBook?.inputHash === bookInput ? storedBook : undefined;
+  let book: BookDigest;
+  if (reusedBook) {
+    book = { ...reusedBook, coverage };
+  } else {
+    book = await generateBookDigest({
+      bookHash,
+      bookTitle: options.bookTitle,
+      authorName: options.authorName,
+      volumes,
+      settings,
+      model,
+      signal,
+    });
+    book.inputHash = bookInput;
+    book.coverage = coverage;
+  }
+  await store.saveDigest(book).catch(() => undefined);
   emit(options.onProgress, { phase: 'book', done: 1, total: 1 });
 
   return {

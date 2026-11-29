@@ -15,7 +15,10 @@ import {
 } from '@/services/ai/digest/types';
 import type { AISettings } from '@/services/ai/types';
 
-const { generateTextMock } = vi.hoisted(() => ({ generateTextMock: vi.fn() }));
+const { generateTextMock, providerFactoryMock } = vi.hoisted(() => ({
+  generateTextMock: vi.fn(),
+  providerFactoryMock: vi.fn(),
+}));
 
 vi.mock('ai', async (importOriginal) => ({
   ...(await importOriginal<typeof import('ai')>()),
@@ -23,7 +26,7 @@ vi.mock('ai', async (importOriginal) => ({
 }));
 
 vi.mock('@/services/ai/providers', () => ({
-  getAIProvider: () => ({ getModel: () => 'digest-model' }),
+  getAIProvider: providerFactoryMock,
 }));
 
 const settings: AISettings = { ...DEFAULT_AI_SETTINGS, enabled: true };
@@ -47,6 +50,8 @@ const POLICY_BODY = JSON.stringify({
 
 beforeEach(() => {
   generateTextMock.mockReset();
+  providerFactoryMock.mockReset();
+  providerFactoryMock.mockReturnValue({ getModel: () => 'digest-model' });
 });
 
 describe('callDigestModel', () => {
@@ -94,6 +99,15 @@ describe('callDigestModel', () => {
 
     await expect(call()).resolves.toBe('{"summary":"recovered"}');
     expect(generateTextMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('builds the provider once even when the call is retried', async () => {
+    generateTextMock
+      .mockRejectedValueOnce(apiError(503, '{"error":"unavailable"}'))
+      .mockResolvedValueOnce({ text: '{"summary":"ok"}' });
+
+    await expect(call()).resolves.toBe('{"summary":"ok"}');
+    expect(providerFactoryMock).toHaveBeenCalledTimes(1);
   });
 });
 
