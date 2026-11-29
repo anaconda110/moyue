@@ -10,6 +10,17 @@ import {
   type DigestFailureReason,
 } from './types';
 
+/**
+ * Output budget for one digest completion. Reasoning models count hidden
+ * tokens against `max_tokens`; 1600 was enough to truncate them into empty
+ * content, 4096 leaves room for the JSON plus a little reasoning if a
+ * provider ignores `thinking: disabled`.
+ */
+export const DIGEST_MAX_OUTPUT_TOKENS = 4096;
+
+/** Budget for one partial summary of a long chapter. */
+export const DIGEST_PARTIAL_OUTPUT_TOKENS = 2048;
+
 export const DIGEST_SYSTEM_PROMPT = `You are Readest's book digest engine. You compress a book into a compact, structured digest that is merged with other digests later.
 
 Rules:
@@ -80,12 +91,16 @@ export async function callDigestModel(call: DigestModelCall): Promise<string> {
   try {
     return await withRetryAndTimeout(
       async () => {
+        const provider = getAIProvider(call.settings);
+        // Reasoning models spend the budget on hidden tokens and can answer
+        // with prose; ask for a bare JSON object with thinking off.
+        const model = provider.getStructuredModel?.() ?? provider.getModel();
         const { text } = await generateText({
-          model: getAIProvider(call.settings).getModel(),
+          model,
           system: DIGEST_SYSTEM_PROMPT,
           prompt: call.prompt,
           temperature: 0.1,
-          maxOutputTokens: call.maxOutputTokens ?? 1600,
+          maxOutputTokens: call.maxOutputTokens ?? DIGEST_MAX_OUTPUT_TOKENS,
           maxRetries: 0,
           abortSignal: call.signal,
         });

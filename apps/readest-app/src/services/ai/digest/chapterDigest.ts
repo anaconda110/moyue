@@ -1,6 +1,11 @@
 import type { AISettings } from '../types';
 import { chunkSection, extractTextFromDocument } from '../utils/chunker';
-import { callDigestModel, requestDigestJson } from './generate';
+import {
+  callDigestModel,
+  DIGEST_MAX_OUTPUT_TOKENS,
+  DIGEST_PARTIAL_OUTPUT_TOKENS,
+  requestDigestJson,
+} from './generate';
 import {
   chapterDigestId,
   hashContent,
@@ -85,7 +90,7 @@ async function digestLongChapter(
       settings: req.settings,
       prompt: buildPartialPrompt(req.chapterTitle, parts[index]!, index, parts.length),
       signal: req.signal,
-      maxOutputTokens: 800,
+      maxOutputTokens: DIGEST_PARTIAL_OUTPUT_TOKENS,
     });
     notes.push(`Part ${index + 1}/${parts.length}:\n${note}`);
   }
@@ -95,7 +100,7 @@ async function digestLongChapter(
     settings: req.settings,
     prompt: buildChapterPrompt(req.chapterTitle, notes.join('\n\n'), true),
     signal: req.signal,
-    maxOutputTokens: 1600,
+    maxOutputTokens: DIGEST_MAX_OUTPUT_TOKENS,
     parse: parseChapterDigestPayload,
   });
 }
@@ -115,7 +120,7 @@ export async function generateChapterDigest(req: ChapterDigestRequest): Promise<
           settings: req.settings,
           prompt: buildChapterPrompt(req.chapterTitle, text, false),
           signal: req.signal,
-          maxOutputTokens: 1600,
+          maxOutputTokens: DIGEST_MAX_OUTPUT_TOKENS,
           parse: parseChapterDigestPayload,
         })
       : await digestLongChapter(req, text);

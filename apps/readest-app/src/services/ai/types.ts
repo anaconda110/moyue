@@ -9,6 +9,12 @@ export interface AIProvider {
 
   getModel(): LanguageModel;
   getEmbeddingModel(): EmbeddingModel;
+  /**
+   * Optional: a chat model that asks the provider for bare JSON output with
+   * reasoning disabled. Used by the book-digest pipeline; ordinary chat uses
+   * {@link getModel}. Providers that cannot express this simply omit it.
+   */
+  getStructuredModel?(): LanguageModel;
 
   isAvailable(): Promise<boolean>;
   healthCheck(): Promise<boolean>;
