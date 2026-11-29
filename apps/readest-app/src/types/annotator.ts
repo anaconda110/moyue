@@ -7,6 +7,7 @@ export type AnnotationToolType =
   | 'dictionary'
   | 'contextdictionary'
   | 'xray'
+  | 'askai'
   | 'systemdictionary'
   | 'vocabulary'
   | 'translate'

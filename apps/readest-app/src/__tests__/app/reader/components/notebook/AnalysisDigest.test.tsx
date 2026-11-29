@@ -13,10 +13,15 @@ const h = vi.hoisted(() => ({
   goTo: vi.fn(),
   search: vi.fn(),
   clipboard: vi.fn(),
+  askInChat: vi.fn(),
 }));
 
 vi.mock('@/utils/clipboard', () => ({
   writeTextToClipboard: h.clipboard,
+}));
+
+vi.mock('@/services/ai/askInChat', () => ({
+  askInChat: h.askInChat,
 }));
 
 vi.mock('@/store/aiAnalysisStore', () => ({
@@ -152,6 +157,7 @@ beforeEach(() => {
   h.goTo.mockClear();
   h.clipboard.mockReset();
   h.clipboard.mockResolvedValue(true);
+  h.askInChat.mockClear();
   h.search.mockReset();
   h.search.mockImplementation(async function* () {
     yield {
@@ -340,6 +346,46 @@ describe('AnalysisDigest', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'The bridge burns' }));
     expect(h.goTo).toHaveBeenCalledWith('/body/1', { focus: true });
+  });
+
+  test('hands a chapter question to the AI chat', () => {
+    h.digestRuns = {
+      bookhash: run({
+        status: 'complete',
+        phase: 'book',
+        book,
+        volumes: [volume],
+        chapters: [chapter],
+        coverage: { total: 1, completed: 1, skipped: 0, failed: [] },
+      }),
+    };
+
+    renderDigest();
+    fireEvent.click(screen.getByRole('button', { name: /Ask about this chapter/ }));
+
+    expect(h.askInChat).toHaveBeenCalledWith(
+      'What happened in chapter 2 "Chapter Two", and why does it matter?',
+    );
+  });
+
+  test('hands a digest question to the AI chat', () => {
+    h.digestRuns = {
+      bookhash: run({
+        status: 'complete',
+        phase: 'book',
+        book,
+        volumes: [volume],
+        chapters: [chapter],
+        coverage: { total: 1, completed: 1, skipped: 0, failed: [] },
+      }),
+    };
+
+    renderDigest();
+    fireEvent.click(screen.getByRole('button', { name: /Ask about this digest/ }));
+
+    expect(h.askInChat).toHaveBeenCalledWith(
+      'Summarize the key characters and unresolved threads in "Test Book".',
+    );
   });
 
   test('copies the whole digest as Markdown', async () => {

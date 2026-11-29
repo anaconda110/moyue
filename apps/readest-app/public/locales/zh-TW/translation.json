@@ -2604,7 +2604,7 @@
   "Looking up…": "正在查詢…",
   "From Dictionary": "從字典取得",
   "Asking…": "正在詢問…",
-  "Ask AI": "詢問 AI",
+  "Ask AI": "問 AI",
   "No hint saved": "未保存提示",
   "Edit Hint": "編輯提示",
   "Sentences": "例句",
@@ -3065,5 +3065,13 @@
   "This summarizes the whole book, including chapters you have not read yet.": "這會總結整本書，包括你尚未讀到的章節。",
   "About {{count}} model calls": "約 {{count}} 次模型呼叫",
   "Continue": "繼續",
-  "Quotes": "原文摘錄"
+  "Quotes": "原文摘錄",
+  "Ask about this chapter": "問這一章",
+  "Ask about this digest": "問這份摘要",
+  "Ask about this analysis": "問這份分析",
+  "What happened in chapter {{index}} \"{{title}}\", and why does it matter?": "第 {{index}} 章「{{title}}」發生了什麼，為什麼重要？",
+  "Summarize the key characters and unresolved threads in \"{{title}}\".": "總結《{{title}}》的關鍵人物和未解決的線索。",
+  "Summarize the key themes and unresolved questions in \"{{title}}\".": "總結《{{title}}》的核心主題和未解決的問題。",
+  "Summarize the selected text with AI": "用 AI 總結選取文字",
+  "Summarize this passage and explain its role in the chapter: \"{{text}}\"": "總結這段話，並說明它在當前章節中的作用：「{{text}}」"
 }

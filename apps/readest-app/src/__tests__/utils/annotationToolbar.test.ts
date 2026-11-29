@@ -65,6 +65,7 @@ describe('annotationToolbar helpers', () => {
       'dictionary',
       'contextdictionary',
       'xray',
+      'askai',
       'vocabulary',
       'translate',
       'tts',
@@ -87,6 +88,16 @@ describe('annotationToolbar helpers', () => {
     expect(DEFAULT_ANNOTATION_TOOLBAR_ITEMS).not.toContain('contextdictionary');
     expect(getAvailableToolTypes(DEFAULT_ANNOTATION_TOOLBAR_ITEMS, true)).toContain(
       'contextdictionary',
+    );
+  });
+
+  test('askai is opt-in: it spends the reader tokens, so it is not in the default toolbar', () => {
+    expect(ALL_ANNOTATION_TOOL_TYPES).toContain('askai');
+    expect(DEFAULT_ANNOTATION_TOOLBAR_ITEMS).not.toContain('askai');
+    expect(getToolbarToolTypes(undefined, true)).not.toContain('askai');
+    expect(getAvailableToolTypes(DEFAULT_ANNOTATION_TOOLBAR_ITEMS, true)).toContain('askai');
+    expect(getToolbarToolTypes([...DEFAULT_ANNOTATION_TOOLBAR_ITEMS, 'askai'], true)).toContain(
+      'askai',
     );
   });
 

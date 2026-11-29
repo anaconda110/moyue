@@ -2604,7 +2604,7 @@
   "Looking up…": "正在查询…",
   "From Dictionary": "从词典获取",
   "Asking…": "正在询问…",
-  "Ask AI": "询问 AI",
+  "Ask AI": "问 AI",
   "No hint saved": "未保存提示",
   "Edit Hint": "编辑提示",
   "Sentences": "例句",
@@ -3065,5 +3065,13 @@
   "This summarizes the whole book, including chapters you have not read yet.": "这会总结整本书，包括你尚未读到的章节。",
   "About {{count}} model calls": "约 {{count}} 次模型调用",
   "Continue": "继续",
-  "Quotes": "原文摘录"
+  "Quotes": "原文摘录",
+  "Ask about this chapter": "问这一章",
+  "Ask about this digest": "问这份摘要",
+  "Ask about this analysis": "问这份分析",
+  "What happened in chapter {{index}} \"{{title}}\", and why does it matter?": "第 {{index}} 章「{{title}}」发生了什么，为什么重要？",
+  "Summarize the key characters and unresolved threads in \"{{title}}\".": "总结《{{title}}》的关键人物和未解决的线索。",
+  "Summarize the key themes and unresolved questions in \"{{title}}\".": "总结《{{title}}》的核心主题和未解决的问题。",
+  "Summarize the selected text with AI": "用 AI 总结选中文字",
+  "Summarize this passage and explain its role in the chapter: \"{{text}}\"": "总结这段话，并说明它在当前章节中的作用：“{{text}}”"
 }

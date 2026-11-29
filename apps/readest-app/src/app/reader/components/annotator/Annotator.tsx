@@ -35,6 +35,7 @@ import { buildSelectionContext } from '@/services/dictionaries/contextDictionary
 import { getContextTranslator } from '@/services/dictionaries/providers/contextProvider';
 import type { DictionarySelectionContext } from '@/services/dictionaries/types';
 import { setXRayLookup, useXRayStore } from '@/services/xray/xrayService';
+import { askInChat } from '@/services/ai/askInChat';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
 import { useDeviceControlStore } from '@/store/deviceStore';
@@ -2236,6 +2237,18 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
     handleDismissPopupShowToolbar();
   };
 
+  const handleAskAI = () => {
+    const text = selection?.text?.trim();
+    if (!text) return;
+    setShowAnnotPopup(false);
+    void suppressNativeSelectionHandles();
+    askInChat(
+      _('Summarize this passage and explain its role in the chapter: "{{text}}"', {
+        text: text.slice(0, 1200),
+      }),
+    );
+  };
+
   const handleTranslation = () => {
     if (!selection || !selection.text) return;
     setShowAnnotPopup(false);
@@ -2943,6 +2956,8 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
           onClick: handleXRay,
           disabled: !isCustomTranslatorAllowed(token) || !getContextTranslator(),
         };
+      case 'askai':
+        return { tooltipText: _(label), Icon, onClick: handleAskAI };
       case 'translate':
         return { tooltipText: _(label), Icon, onClick: handleTranslation };
       case 'tts':

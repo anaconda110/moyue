@@ -92,6 +92,12 @@ export const annotationToolButtons = createAnnotationToolButtons([
     Icon: LuScanSearch,
   },
   {
+    type: 'askai',
+    label: _('Ask AI'),
+    tooltip: _('Summarize the selected text with AI'),
+    Icon: LuSparkles,
+  },
+  {
     type: 'systemdictionary',
     label: _('System Dictionary'),
     tooltip: _('Look up text in the system dictionary after selection'),

@@ -9,6 +9,7 @@ import {
   MessagePrimitive,
   ThreadPrimitive,
   useAssistantState,
+  useComposerRuntime,
   useThreadViewport,
   useThread,
 } from '@assistant-ui/react';
@@ -35,6 +36,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/utils/tailwind';
 import type { SourceItem } from '@/services/ai/adapters/reedySourceStore';
+import { usePendingComposerText } from '@/hooks/usePendingComposerText';
 
 interface ThreadProps {
   sources?: SourceItem[];
@@ -114,6 +116,9 @@ export const Thread: FC<ThreadProps> = ({
   const messageCount = useThread((t) => t.messages.length);
   const lastMessageRole = useThread((t) => t.messages.at(-1)?.role);
   const isRunning = useThread((t) => t.isRunning);
+
+  const composerRuntime = useComposerRuntime({ optional: true });
+  usePendingComposerText(composerRuntime);
 
   const showLoading = isLoadingHistory && hasActiveConversation;
 

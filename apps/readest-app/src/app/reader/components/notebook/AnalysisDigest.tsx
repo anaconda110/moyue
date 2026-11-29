@@ -19,6 +19,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/hooks/useTranslation';
 import type { BookDoc } from '@/libs/document';
+import { askInChat } from '@/services/ai/askInChat';
 import { estimateDigestRun } from '@/services/ai/digest/estimate';
 import type {
   BookDigest,
@@ -383,6 +384,20 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
             </p>
           )
         )}
+        <button
+          type='button'
+          onClick={() =>
+            askInChat(
+              _('Summarize the key characters and unresolved threads in "{{title}}".', {
+                title: run.book!.bookTitle,
+              }),
+            )
+          }
+          className='text-primary inline-flex items-center gap-1 self-start text-[11px] hover:underline'
+        >
+          <SparklesIcon className='size-3' />
+          {_('Ask about this digest')}
+        </button>
         <div className='prose prose-sm dark:prose-invert text-base-content max-w-none break-words'>
           <ReactMarkdown remarkPlugins={[remarkGfm]}>
             {bookDigestMarkdown(run.book, _)}
@@ -737,14 +752,31 @@ function ChapterEntry({
                 ))}
               </div>
             )}
-            <button
-              type='button'
-              onClick={() => onJumpToSection(chapter.sectionIndex)}
-              className='text-primary inline-flex items-center gap-1 text-[11px] hover:underline'
-            >
-              <BookOpenIcon className='size-3' />
-              {_('Go to chapter')}
-            </button>
+            <div className='flex items-center gap-3'>
+              <button
+                type='button'
+                onClick={() => onJumpToSection(chapter.sectionIndex)}
+                className='text-primary inline-flex items-center gap-1 text-[11px] hover:underline'
+              >
+                <BookOpenIcon className='size-3' />
+                {_('Go to chapter')}
+              </button>
+              <button
+                type='button'
+                onClick={() =>
+                  askInChat(
+                    _('What happened in chapter {{index}} "{{title}}", and why does it matter?', {
+                      index: chapter.sectionIndex + 1,
+                      title: chapter.chapterTitle,
+                    }),
+                  )
+                }
+                className='text-primary inline-flex items-center gap-1 text-[11px] hover:underline'
+              >
+                <SparklesIcon className='size-3' />
+                {_('Ask about this chapter')}
+              </button>
+            </div>
           </>
         )}
       </div>

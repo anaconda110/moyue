@@ -26,6 +26,7 @@ const h = vi.hoisted(() => ({
   startDigest: vi.fn(),
   cancelDigest: vi.fn(),
   clipboard: vi.fn(),
+  askInChat: vi.fn(),
   progress: {
     pageinfo: { current: 7, total: 20 },
     section: { current: 3, total: 12 },
@@ -101,6 +102,10 @@ vi.mock('@/utils/clipboard', () => ({
   writeTextToClipboard: h.clipboard,
 }));
 
+vi.mock('@/services/ai/askInChat', () => ({
+  askInChat: h.askInChat,
+}));
+
 vi.mock('@/services/ai/analysisService', () => ({
   getAnalysisReportId: (bookHash: string, kind: string, sectionIndex?: number) =>
     `${bookHash}:${kind}:${kind === 'chapter' ? (sectionIndex ?? 'unknown') : 'all'}`,
@@ -127,7 +132,10 @@ vi.mock('@/services/environment', () => ({
 }));
 
 vi.mock('@/hooks/useTranslation', () => ({
-  useTranslation: () => (key: string) => key,
+  useTranslation: () => (key: string, options?: Record<string, string | number>) =>
+    options
+      ? key.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(options[name] ?? ''))
+      : key,
 }));
 
 vi.mock('@/i18n/i18n', () => ({
@@ -175,6 +183,7 @@ beforeEach(() => {
   h.cancelDigest.mockClear();
   h.clipboard.mockReset();
   h.clipboard.mockResolvedValue(true);
+  h.askInChat.mockClear();
 });
 
 afterEach(cleanup);
@@ -334,6 +343,17 @@ describe('AnalysisView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Digest' }));
 
     expect(h.loadDigests).toHaveBeenCalledWith(BOOK_HASH, 3);
+  });
+
+  test('hands an analysis question to the AI chat', () => {
+    h.reports = { [`${BOOK_HASH}:chapter:3`]: report() };
+    renderView();
+
+    fireEvent.click(screen.getByRole('button', { name: /Ask about this analysis/ }));
+
+    expect(h.askInChat).toHaveBeenCalledWith(
+      'What happened in chapter 4 "Chapter Four", and why does it matter?',
+    );
   });
 
   test('copies a completed report', async () => {

@@ -29,6 +29,7 @@ import {
   type RetrievalBackend,
 } from '@/services/ai/adapters';
 import { getAnalysisReportId } from '@/services/ai/analysisService';
+import { askInChat } from '@/services/ai/askInChat';
 import type {
   AIAnalysisKind,
   AIAnalysisReport,
@@ -619,6 +620,25 @@ function ReportView({
         >
           {copied ? <CheckIcon className='size-3' /> : <CopyIcon className='size-3' />}
           {copied ? _('Copied') : _('Copy')}
+        </button>
+        <button
+          type='button'
+          onClick={() =>
+            askInChat(
+              report.kind === 'chapter'
+                ? _('What happened in chapter {{index}} "{{title}}", and why does it matter?', {
+                    index: (report.sectionIndex ?? 0) + 1,
+                    title: report.chapterTitle || _('This chapter'),
+                  })
+                : _('Summarize the key themes and unresolved questions in "{{title}}".', {
+                    title: report.bookTitle,
+                  }),
+            )
+          }
+          className='hover:text-base-content inline-flex items-center gap-1'
+        >
+          <SparklesIcon className='size-3' />
+          {_('Ask about this analysis')}
         </button>
       </div>
 

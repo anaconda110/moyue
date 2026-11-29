@@ -158,5 +158,14 @@
   "This summarizes the whole book, including chapters you have not read yet.": "This summarizes the whole book, including chapters you have not read yet.",
   "About {{count}} model calls": "About {{count}} model calls",
   "Continue": "Continue",
-  "Quotes": "Quotes"
+  "Quotes": "Quotes",
+  "Ask about this chapter": "Ask about this chapter",
+  "Ask about this digest": "Ask about this digest",
+  "Ask about this analysis": "Ask about this analysis",
+  "What happened in chapter {{index}} \"{{title}}\", and why does it matter?": "What happened in chapter {{index}} \"{{title}}\", and why does it matter?",
+  "Summarize the key characters and unresolved threads in \"{{title}}\".": "Summarize the key characters and unresolved threads in \"{{title}}\".",
+  "Summarize the key themes and unresolved questions in \"{{title}}\".": "Summarize the key themes and unresolved questions in \"{{title}}\".",
+  "Ask AI": "Ask AI",
+  "Summarize the selected text with AI": "Summarize the selected text with AI",
+  "Summarize this passage and explain its role in the chapter: \"{{text}}\"": "Summarize this passage and explain its role in the chapter: \"{{text}}\""
 }
