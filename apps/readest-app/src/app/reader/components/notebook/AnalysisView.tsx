@@ -39,10 +39,14 @@ import { useBookProgress } from '@/store/readerProgressStore';
 import { useReaderStore } from '@/store/readerStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { AppService } from '@/types/system';
+import { AnalysisDigest } from './AnalysisDigest';
 
 interface AnalysisViewProps {
   bookKey: string;
 }
+
+/** Chapter / whole-book reports, plus the layered whole-book digest. */
+type AnalysisScope = AIAnalysisKind | 'digest';
 
 function formatReportTime(timestamp: number): string {
   try {
@@ -73,8 +77,10 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
   const startAnalysis = useAIAnalysisStore((s) => s.startAnalysis);
   const cancelAnalysis = useAIAnalysisStore((s) => s.cancelAnalysis);
   const deleteReport = useAIAnalysisStore((s) => s.deleteReport);
+  const startDigest = useAIAnalysisStore((s) => s.startDigest);
+  const cancelDigest = useAIAnalysisStore((s) => s.cancelDigest);
 
-  const [kind, setKind] = useState<AIAnalysisKind>('chapter');
+  const [kind, setKind] = useState<AnalysisScope>('chapter');
   const [indexed, setIndexed] = useState(false);
   const [isLoadingIndex, setIsLoadingIndex] = useState(true);
   const [isIndexing, setIsIndexing] = useState(false);
@@ -90,6 +96,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
   const currentPage = progress?.pageinfo?.current ?? 0;
   const sectionIndex = progress?.section?.current ?? 0;
   const chapterTitle = progress?.sectionLabel || null;
+  const digestRun = useAIAnalysisStore((s) => s.digestRuns[bookHash]);
 
   // Same backend gate the chat adapter uses: Reedy on Tauri when enabled,
   // the legacy IndexedDB index everywhere else.
@@ -147,19 +154,20 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
     }
   }, [backend, bookDoc, bookHash, isIndexing]);
 
-  const reportId = getAnalysisReportId(
-    bookHash,
-    kind,
-    kind === 'chapter' ? sectionIndex : undefined,
-  );
+  const reportId =
+    kind === 'digest'
+      ? ''
+      : getAnalysisReportId(bookHash, kind, kind === 'chapter' ? sectionIndex : undefined);
   const report = reports[reportId];
   const isRunning = report?.status === 'queued' || report?.status === 'running';
+  const digestRunning = digestRun?.status === 'running';
+  const busy = kind === 'digest' ? digestRunning : isRunning;
   const reportsReady = loadedBooks[bookHash] === true;
   const isLoadingReports =
-    !report && !!bookDoc && (loadingBooks[bookHash] === true || !reportsReady);
+    kind !== 'digest' && !report && !!bookDoc && (loadingBooks[bookHash] === true || !reportsReady);
 
   const handleGenerate = useCallback(() => {
-    if (!aiEnabled || !aiSettings || !bookDoc) return;
+    if (kind === 'digest' || !aiEnabled || !aiSettings || !bookDoc) return;
     if (kind === 'book' && (!backend || !indexed)) return;
     startAnalysis({
       kind,
@@ -194,6 +202,17 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
     if (report) void deleteReport(report.id);
   }, [deleteReport, report]);
 
+  const handleStartDigest = useCallback(() => {
+    if (!aiEnabled || !aiSettings || !bookDoc) return;
+    startDigest({
+      bookDoc,
+      bookHash,
+      bookTitle,
+      authorName,
+      settings: aiSettings,
+    });
+  }, [aiEnabled, aiSettings, authorName, bookDoc, bookHash, bookTitle, startDigest]);
+
   const handleSourceClick = useCallback(
     (source: AIAnalysisSource) => {
       if (!source.cfi) return;
@@ -202,14 +221,20 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
     [bookKey, getView],
   );
 
-  const scopeTitle = kind === 'chapter' ? chapterTitle || _('This chapter') : _('Whole book');
-  const canGenerate = aiEnabled && !!bookDoc && (kind === 'chapter' || (!!backend && indexed));
+  const scopeTitle =
+    kind === 'digest'
+      ? _('Whole-book digest')
+      : kind === 'chapter'
+        ? chapterTitle || _('This chapter')
+        : _('Whole book');
+  const canGenerate = aiEnabled && !!bookDoc && (kind !== 'book' || (!!backend && indexed));
+  const hasResult = kind === 'digest' ? digestRun?.status === 'complete' : !!report;
 
   return (
     <div className='flex h-full min-h-0 flex-col' data-analysis-view>
       <div className='border-base-300/70 shrink-0 border-b px-3 py-2'>
         <div
-          className='bg-base-200/60 grid grid-cols-2 gap-0.5 rounded-lg p-0.5'
+          className='bg-base-200/60 grid grid-cols-3 gap-0.5 rounded-lg p-0.5'
           role='group'
           aria-label={_('Analysis scope')}
         >
@@ -223,6 +248,11 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
             onClick={() => setKind('book')}
             label={_('Book Analysis')}
           />
+          <ScopeButton
+            selected={kind === 'digest'}
+            onClick={() => setKind('digest')}
+            label={_('Digest')}
+          />
         </div>
 
         <div className='mt-2 flex items-center justify-between gap-2'>
@@ -230,12 +260,14 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
             {scopeTitle}
           </h2>
           <div className='flex shrink-0 items-center gap-1'>
-            {aiEnabled && isRunning ? (
+            {aiEnabled && busy ? (
               <Button
                 size='sm'
                 variant='outline'
                 className='h-8 px-2.5 text-xs'
-                onClick={() => report && cancelAnalysis(report.id)}
+                onClick={() =>
+                  kind === 'digest' ? cancelDigest(bookHash) : report && cancelAnalysis(report.id)
+                }
               >
                 <XIcon className='size-3.5' />
                 {_('Cancel')}
@@ -246,13 +278,17 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
                 className='h-8 px-2.5 text-xs'
                 disabled={!canGenerate}
                 title={kind === 'book' && !indexed ? _('Index this book first') : undefined}
-                onClick={handleGenerate}
+                onClick={kind === 'digest' ? handleStartDigest : handleGenerate}
               >
-                {report ? <RotateCwIcon className='size-3.5' /> : <PlayIcon className='size-3.5' />}
-                {report ? _('Regenerate') : _('Generate')}
+                {hasResult ? (
+                  <RotateCwIcon className='size-3.5' />
+                ) : (
+                  <PlayIcon className='size-3.5' />
+                )}
+                {hasResult ? _('Regenerate') : _('Generate')}
               </Button>
             ) : null}
-            {report && !isRunning && (
+            {kind !== 'digest' && report && !isRunning && (
               <Button
                 size='icon-sm'
                 variant='ghost'
@@ -273,6 +309,15 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
             icon={<SparklesIcon className='text-base-content/30 size-7' />}
             title={_('AI Assistant')}
             description={_('Enable AI in Settings')}
+          />
+        ) : kind === 'digest' ? (
+          <AnalysisDigest
+            bookKey={bookKey}
+            bookHash={bookHash}
+            bookDoc={bookDoc}
+            aiEnabled={aiEnabled}
+            canGenerate={canGenerate}
+            onGenerate={handleStartDigest}
           />
         ) : isLoadingReports ? (
           <Notice

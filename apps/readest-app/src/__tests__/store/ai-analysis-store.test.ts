@@ -5,14 +5,22 @@ import type { AnalysisRunContext } from '@/services/ai/analysisService';
 import { DEFAULT_AI_SETTINGS } from '@/services/ai/constants';
 import type { AIAnalysisReport, AISettings } from '@/services/ai/types';
 
-const { generateAnalysisMock, importReportsMock, aiStoreMock } = vi.hoisted(() => ({
-  generateAnalysisMock: vi.fn(),
-  importReportsMock: vi.fn(),
-  aiStoreMock: {
-    saveAnalysisReport: vi.fn(),
-    getAnalysisReports: vi.fn(),
-    deleteAnalysisReport: vi.fn(),
-  },
+const { generateAnalysisMock, importReportsMock, runDigestPipelineMock, aiStoreMock } = vi.hoisted(
+  () => ({
+    generateAnalysisMock: vi.fn(),
+    importReportsMock: vi.fn(),
+    runDigestPipelineMock: vi.fn(),
+    aiStoreMock: {
+      saveAnalysisReport: vi.fn(),
+      getAnalysisReports: vi.fn(),
+      deleteAnalysisReport: vi.fn(),
+      getDigests: vi.fn(async () => [] as unknown[]),
+    },
+  }),
+);
+
+vi.mock('@/services/ai/digest/pipeline', () => ({
+  runDigestPipeline: runDigestPipelineMock,
 }));
 
 vi.mock('@/services/ai/analysisService', () => ({
@@ -88,6 +96,8 @@ describe('aiAnalysisStore', () => {
     aiStoreMock.saveAnalysisReport.mockResolvedValue(undefined);
     aiStoreMock.getAnalysisReports.mockResolvedValue([]);
     aiStoreMock.deleteAnalysisReport.mockResolvedValue(undefined);
+    aiStoreMock.getDigests.mockResolvedValue([]);
+    runDigestPipelineMock.mockReset();
   });
 
   test('runs analyses for the same book in FIFO order', async () => {
@@ -156,6 +166,138 @@ describe('aiAnalysisStore', () => {
       toc,
     });
     expect(order).toEqual(['import', 'load']);
+  });
+
+  test('tracks digest progress and keeps the finished digest', async () => {
+    runDigestPipelineMock.mockImplementation(
+      async ({ onProgress }: { onProgress: (event: unknown) => void }) => {
+        onProgress({ phase: 'chapter', done: 1, total: 2, detail: 'Chapter One' });
+        onProgress({ phase: 'volume', done: 0, total: 1, detail: '1–2' });
+        onProgress({ phase: 'book', done: 0, total: 1 });
+        return {
+          chapters: [],
+          volumes: [],
+          book: { id: 'book-hash:book', logline: 'A hero rises.' },
+          failedSections: [],
+          skippedSections: [],
+        };
+      },
+    );
+    const { useAIAnalysisStore } = await loadStore();
+
+    useAIAnalysisStore.getState().startDigest({
+      bookDoc,
+      bookHash: 'book-hash',
+      bookTitle: 'Test Book',
+      authorName: 'Test Author',
+      settings,
+    });
+
+    expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.status).toBe('running');
+    await vi.waitFor(() => {
+      expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.status).toBe('complete');
+    });
+
+    const run = useAIAnalysisStore.getState().digestRuns['book-hash'];
+    expect(run?.book).toEqual(expect.objectContaining({ logline: 'A hero rises.' }));
+    expect(run?.phase).toBe('book');
+    expect(runDigestPipelineMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bookHash: 'book-hash',
+        bookTitle: 'Test Book',
+        signal: expect.any(AbortSignal),
+      }),
+    );
+  });
+
+  test('surfaces a digest failure with its message', async () => {
+    runDigestPipelineMock.mockRejectedValue(new Error('Provider unavailable'));
+    const { useAIAnalysisStore } = await loadStore();
+
+    useAIAnalysisStore
+      .getState()
+      .startDigest({ bookDoc, bookHash: 'book-hash', bookTitle: 'Test Book', settings });
+
+    await vi.waitFor(() => {
+      expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.status).toBe('error');
+    });
+    expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.error).toBe(
+      'Provider unavailable',
+    );
+  });
+
+  test('cancels a digest run and keeps the chapters already persisted', async () => {
+    const chapterDigest = {
+      kind: 'chapter',
+      id: 'book-hash:chapter:0',
+      bookHash: 'book-hash',
+      sectionIndex: 0,
+      chapterTitle: 'Chapter One',
+      contentHash: 'v1-0-10',
+      status: 'complete',
+      summary: 'Done already.',
+      characters: [],
+      events: [],
+      foreshadowing: { planted: [], paid: [] },
+      quotes: [],
+      model: 'mock-model',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    aiStoreMock.getDigests.mockResolvedValue([chapterDigest]);
+    runDigestPipelineMock.mockImplementation(
+      ({ signal }: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            const error = new Error('aborted');
+            error.name = 'AbortError';
+            reject(error);
+          });
+        }),
+    );
+    const { useAIAnalysisStore } = await loadStore();
+
+    useAIAnalysisStore
+      .getState()
+      .startDigest({ bookDoc, bookHash: 'book-hash', bookTitle: 'Test Book', settings });
+    await vi.waitFor(() => {
+      expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.status).toBe('running');
+    });
+
+    useAIAnalysisStore.getState().cancelDigest('book-hash');
+
+    expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.status).toBe('cancelled');
+    await vi.waitFor(() => {
+      expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.chapters).toHaveLength(1);
+    });
+    expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.error).toBeUndefined();
+  });
+
+  test('loads a stored digest for the book', async () => {
+    aiStoreMock.getDigests.mockResolvedValue([
+      {
+        kind: 'book',
+        id: 'book-hash:book',
+        bookHash: 'book-hash',
+        bookTitle: 'Test Book',
+        logline: 'Stored logline.',
+        themes: [],
+        characterArcs: [],
+        structure: [],
+        threads: [],
+        volumeIds: [],
+        model: 'm',
+        createdAt: 1,
+        updatedAt: 2,
+      },
+    ]);
+    const { useAIAnalysisStore } = await loadStore();
+
+    await useAIAnalysisStore.getState().loadDigests('book-hash');
+
+    const run = useAIAnalysisStore.getState().digestRuns['book-hash'];
+    expect(run?.status).toBe('complete');
+    expect(run?.book?.logline).toBe('Stored logline.');
   });
 
   test('converts persisted in-flight reports to retryable cancellations on reload', async () => {

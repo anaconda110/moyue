@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import type { BookDoc } from '@/libs/document';
 import {
   generateAnalysis,
   getAnalysisChatModelName,
@@ -10,8 +11,41 @@ import {
   importAiNovelReaderV2Reports,
   type AiNovelReaderV2ImportContext,
 } from '@/services/ai/import/aiNovelReaderV2';
+import { runDigestPipeline } from '@/services/ai/digest/pipeline';
+import type {
+  BookDigest,
+  ChapterDigest,
+  DigestPhase,
+  VolumeDigest,
+} from '@/services/ai/digest/types';
 import { aiStore } from '@/services/ai/storage/aiStore';
-import type { AIAnalysisReport } from '@/services/ai/types';
+import type { AIAnalysisReport, AISettings } from '@/services/ai/types';
+
+export type DigestRunStatus = 'idle' | 'running' | 'complete' | 'error' | 'cancelled';
+
+/** Progress and results of the whole-book digest for one book. */
+export interface DigestRunState {
+  status: DigestRunStatus;
+  phase: DigestPhase | null;
+  done: number;
+  total: number;
+  /** Chapter or volume currently being worked on. */
+  detail?: string;
+  error?: string;
+  chapters: ChapterDigest[];
+  volumes: VolumeDigest[];
+  book: BookDigest | null;
+  failedSections: number[];
+  updatedAt: number;
+}
+
+export interface DigestRunContext {
+  bookDoc: BookDoc;
+  bookHash: string;
+  bookTitle: string;
+  authorName?: string;
+  settings: AISettings;
+}
 
 interface AIAnalysisState {
   reports: Record<string, AIAnalysisReport>;
@@ -24,6 +58,11 @@ interface AIAnalysisState {
   startAnalysis: (context: Omit<AnalysisRunContext, 'signal'>) => string;
   cancelAnalysis: (reportId: string) => void;
   deleteReport: (reportId: string) => Promise<void>;
+
+  digestRuns: Record<string, DigestRunState>;
+  loadDigests: (bookHash: string) => Promise<void>;
+  startDigest: (context: DigestRunContext) => void;
+  cancelDigest: (bookHash: string) => void;
 }
 
 // Scheduler state deliberately lives outside React. Closing the right-side
@@ -33,9 +72,54 @@ const taskControllers = new Map<string, AbortController>();
 const activeRunTokens = new Map<string, number>();
 let nextRunToken = 0;
 
+// Digest runs are per book and independent of the report queue: a book may be
+// summarized while another book's chapter analysis runs.
+const digestControllers = new Map<string, AbortController>();
+const digestRunTokens = new Map<string, number>();
+let nextDigestRunToken = 0;
+
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
+}
+
+export function emptyDigestRun(): DigestRunState {
+  return {
+    status: 'idle',
+    phase: null,
+    done: 0,
+    total: 0,
+    chapters: [],
+    volumes: [],
+    book: null,
+    failedSections: [],
+    updatedAt: 0,
+  };
+}
+
+/** Read whatever the pipeline already persisted for this book. */
+async function readStoredDigests(bookHash: string): Promise<{
+  chapters: ChapterDigest[];
+  volumes: VolumeDigest[];
+  book: BookDigest | null;
+  failedSections: number[];
+}> {
+  const records = await aiStore.getDigests(bookHash);
+  const chapters = records
+    .filter((record): record is ChapterDigest => record.kind === 'chapter')
+    .sort((a, b) => a.sectionIndex - b.sectionIndex);
+  const volumes = records
+    .filter((record): record is VolumeDigest => record.kind === 'volume')
+    .sort((a, b) => a.from - b.from);
+  const book = records.find((record): record is BookDigest => record.kind === 'book') ?? null;
+  return {
+    chapters,
+    volumes,
+    book,
+    failedSections: chapters
+      .filter((chapter) => chapter.status === 'failed')
+      .map((chapter) => chapter.sectionIndex),
+  };
 }
 
 async function persistReport(report: AIAnalysisReport): Promise<void> {
@@ -51,6 +135,8 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
   reports: {},
   loadedBooks: {},
   loadingBooks: {},
+
+  digestRuns: {},
 
   loadReports: async (bookHash, importContext) => {
     if (get().loadedBooks[bookHash] || get().loadingBooks[bookHash]) return;
@@ -199,6 +285,167 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
     };
     set((state) => ({ reports: { ...state.reports, [reportId]: cancelled } }));
     void persistReport(cancelled);
+  },
+
+  loadDigests: async (bookHash) => {
+    if (!bookHash || get().digestRuns[bookHash]?.status === 'running') return;
+    try {
+      const stored = await readStoredDigests(bookHash);
+      if (get().digestRuns[bookHash]?.status === 'running') return;
+      set((state) => ({
+        digestRuns: {
+          ...state.digestRuns,
+          [bookHash]: {
+            ...emptyDigestRun(),
+            ...stored,
+            status: stored.book ? 'complete' : 'idle',
+            phase: stored.book ? 'book' : null,
+            updatedAt: Date.now(),
+          },
+        },
+      }));
+    } catch {
+      // Storage unavailable: leave the digest panel in its empty state.
+    }
+  },
+
+  startDigest: (context) => {
+    const { bookHash } = context;
+    if (get().digestRuns[bookHash]?.status === 'running') return;
+
+    const controller = new AbortController();
+    const token = ++nextDigestRunToken;
+    digestControllers.set(bookHash, controller);
+    digestRunTokens.set(bookHash, token);
+
+    const previous = get().digestRuns[bookHash];
+    set((state) => ({
+      digestRuns: {
+        ...state.digestRuns,
+        [bookHash]: {
+          ...(previous ?? emptyDigestRun()),
+          status: 'running',
+          phase: 'chapter',
+          done: 0,
+          total: 0,
+          detail: undefined,
+          error: undefined,
+          updatedAt: Date.now(),
+        },
+      },
+    }));
+
+    void (async () => {
+      try {
+        const result = await runDigestPipeline({
+          bookDoc: context.bookDoc,
+          bookHash,
+          bookTitle: context.bookTitle,
+          authorName: context.authorName,
+          settings: context.settings,
+          signal: controller.signal,
+          onProgress: (progress) => {
+            if (digestRunTokens.get(bookHash) !== token) return;
+            set((state) => ({
+              digestRuns: {
+                ...state.digestRuns,
+                [bookHash]: {
+                  ...(state.digestRuns[bookHash] ?? emptyDigestRun()),
+                  status: 'running',
+                  phase: progress.phase,
+                  done: progress.done,
+                  total: progress.total,
+                  detail: progress.detail,
+                  updatedAt: Date.now(),
+                },
+              },
+            }));
+          },
+        });
+        if (digestRunTokens.get(bookHash) !== token) return;
+        set((state) => ({
+          digestRuns: {
+            ...state.digestRuns,
+            [bookHash]: {
+              status: 'complete',
+              phase: 'book',
+              done: 1,
+              total: 1,
+              chapters: result.chapters,
+              volumes: result.volumes,
+              book: result.book,
+              failedSections: result.failedSections,
+              updatedAt: Date.now(),
+            },
+          },
+        }));
+      } catch (error) {
+        if (digestRunTokens.get(bookHash) !== token) return;
+        const cancelled = controller.signal.aborted || (error as Error)?.name === 'AbortError';
+        let stored: Awaited<ReturnType<typeof readStoredDigests>> | null = null;
+        try {
+          stored = await readStoredDigests(bookHash);
+        } catch {
+          // Keep the in-memory run; the failure still needs to surface.
+        }
+        set((state) => ({
+          digestRuns: {
+            ...state.digestRuns,
+            [bookHash]: {
+              ...(state.digestRuns[bookHash] ?? emptyDigestRun()),
+              ...(stored ?? {}),
+              status: cancelled ? 'cancelled' : 'error',
+              phase: null,
+              detail: undefined,
+              error: cancelled ? undefined : errorMessage(error),
+              updatedAt: Date.now(),
+            },
+          },
+        }));
+      } finally {
+        if (digestControllers.get(bookHash) === controller) digestControllers.delete(bookHash);
+        if (digestRunTokens.get(bookHash) === token) digestRunTokens.delete(bookHash);
+      }
+    })();
+  },
+
+  cancelDigest: (bookHash) => {
+    const controller = digestControllers.get(bookHash);
+    controller?.abort();
+    digestControllers.delete(bookHash);
+    digestRunTokens.delete(bookHash);
+    const current = get().digestRuns[bookHash];
+    if (current?.status !== 'running') return;
+    set((state) => ({
+      digestRuns: {
+        ...state.digestRuns,
+        [bookHash]: {
+          ...current,
+          status: 'cancelled',
+          phase: null,
+          detail: undefined,
+          updatedAt: Date.now(),
+        },
+      },
+    }));
+    // The pipeline persists each chapter as it finishes; keep those.
+    void (async () => {
+      try {
+        const stored = await readStoredDigests(bookHash);
+        set((state) => {
+          const run = state.digestRuns[bookHash];
+          if (run?.status !== 'cancelled') return state;
+          return {
+            digestRuns: {
+              ...state.digestRuns,
+              [bookHash]: { ...run, ...stored, updatedAt: Date.now() },
+            },
+          };
+        });
+      } catch {
+        // The in-memory chapters are already the ones completed so far.
+      }
+    })();
   },
 
   deleteReport: async (reportId) => {

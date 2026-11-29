@@ -19,6 +19,10 @@ const h = vi.hoisted(() => ({
   startAnalysis: vi.fn(() => 'started-report'),
   cancelAnalysis: vi.fn(),
   deleteReport: vi.fn(async () => {}),
+  digestRuns: {} as Record<string, unknown>,
+  loadDigests: vi.fn(async () => {}),
+  startDigest: vi.fn(),
+  cancelDigest: vi.fn(),
   progress: {
     pageinfo: { current: 7, total: 20 },
     section: { current: 3, total: 12 },
@@ -69,6 +73,10 @@ vi.mock('@/store/aiAnalysisStore', () => ({
       startAnalysis: typeof h.startAnalysis;
       cancelAnalysis: typeof h.cancelAnalysis;
       deleteReport: typeof h.deleteReport;
+      digestRuns: Record<string, unknown>;
+      loadDigests: typeof h.loadDigests;
+      startDigest: typeof h.startDigest;
+      cancelDigest: typeof h.cancelDigest;
     }) => unknown,
   ) =>
     selector({
@@ -79,6 +87,10 @@ vi.mock('@/store/aiAnalysisStore', () => ({
       startAnalysis: h.startAnalysis,
       cancelAnalysis: h.cancelAnalysis,
       deleteReport: h.deleteReport,
+      digestRuns: h.digestRuns,
+      loadDigests: h.loadDigests,
+      startDigest: h.startDigest,
+      cancelDigest: h.cancelDigest,
     }),
 }));
 
@@ -149,6 +161,10 @@ beforeEach(() => {
   h.deleteReport.mockClear();
   h.indexBook.mockClear();
   h.goTo.mockClear();
+  h.digestRuns = {};
+  h.loadDigests.mockClear();
+  h.startDigest.mockClear();
+  h.cancelDigest.mockClear();
 });
 
 afterEach(cleanup);
@@ -288,6 +304,16 @@ describe('AnalysisView', () => {
     fireEvent.click(screen.getByRole('button', { name: /Cancel/ }));
 
     expect(h.cancelAnalysis).toHaveBeenCalledWith(`${BOOK_HASH}:chapter:3`);
+  });
+
+  test('switches to the whole-book digest scope', () => {
+    renderView();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Digest' }));
+
+    expect(screen.getByText('Whole-book digest')).toBeTruthy();
+    expect(screen.getByText('No digest yet')).toBeTruthy();
+    expect(h.loadDigests).toHaveBeenCalledWith(BOOK_HASH);
   });
 
   test('asks for AI to be enabled when it is off', () => {

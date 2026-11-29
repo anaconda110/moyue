@@ -215,6 +215,13 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
         return;
       }
 
+      emit(options.onProgress, {
+        phase: 'chapter',
+        done: chaptersDone,
+        total: targets.length,
+        detail: target.title,
+      });
+
       try {
         const digest = await generateChapterDigest({
           bookHash,
@@ -266,6 +273,12 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
 
   for (const group of groups) {
     throwIfAborted(signal);
+    emit(options.onProgress, {
+      phase: 'volume',
+      done: volumes.length,
+      total: groups.length,
+      detail: `${group[0]!.sectionIndex + 1}–${group[group.length - 1]!.sectionIndex + 1}`,
+    });
     const volume = await generateVolumeDigest({
       bookHash,
       from: group[0]!.sectionIndex,
