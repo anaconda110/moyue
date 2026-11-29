@@ -4,13 +4,16 @@ import { describe, expect, test } from 'vitest';
 import {
   DigestParseError,
   bookDigestId,
+  bookInputHash,
   extractJsonObject,
   hashContent,
   isChapterDigestDone,
   parseBookDigestPayload,
   parseChapterDigestPayload,
   parseVolumeDigestPayload,
+  volumeInputHash,
   type ChapterDigest,
+  type VolumeDigest,
 } from '@/services/ai/digest/types';
 
 const chapterPayload = {
@@ -180,5 +183,31 @@ describe('isChapterDigestDone', () => {
     expect(
       isChapterDigestDone({ ...digest, status: 'failed' }, digest.contentHash, 'model-a'),
     ).toBe(false);
+  });
+
+  test('treats a digest written by older prompts as stale', () => {
+    expect(isChapterDigestDone(digest, digest.contentHash, 'model-a', 2)).toBe(false);
+    expect(
+      isChapterDigestDone({ ...digest, promptVersion: 2 }, digest.contentHash, 'model-a', 2),
+    ).toBe(true);
+  });
+});
+
+describe('prompt-versioned merge hashes', () => {
+  test('a new prompt version changes the volume and book fingerprints', () => {
+    const chapter = {
+      id: 'b:chapter:0',
+      contentHash: 'v1-1-5',
+    } as ChapterDigest;
+    const volume = {
+      id: 'b:volume:0-0',
+      inputHash: 'v1-2-5',
+      updatedAt: 1,
+    } as VolumeDigest;
+
+    expect(volumeInputHash('m', [chapter], 1)).not.toBe(volumeInputHash('m', [chapter], 2));
+    expect(bookInputHash('m', 'Book', 'Author', [volume], undefined, 1)).not.toBe(
+      bookInputHash('m', 'Book', 'Author', [volume], undefined, 2),
+    );
   });
 });

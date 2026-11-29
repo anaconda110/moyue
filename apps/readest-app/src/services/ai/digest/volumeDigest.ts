@@ -1,6 +1,7 @@
 import type { AISettings } from '../types';
 import { DIGEST_MAX_OUTPUT_TOKENS, requestDigestJson } from './generate';
 import {
+  DIGEST_PROMPT_VERSION,
   parseVolumeDigestPayload,
   volumeDigestId,
   type ChapterDigest,
@@ -80,6 +81,7 @@ export async function generateVolumeDigest(req: VolumeDigestRequest): Promise<Vo
     from: req.from,
     to: req.to,
     model: req.model,
+    promptVersion: DIGEST_PROMPT_VERSION,
     createdAt: now,
     updatedAt: now,
     chapterIds: req.chapters.map((chapter) => chapter.id),

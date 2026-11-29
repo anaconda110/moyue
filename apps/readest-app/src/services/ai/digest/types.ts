@@ -27,9 +27,18 @@ export interface DigestForeshadowing {
   paid: string[];
 }
 
+/**
+ * Bump when a digest prompt or schema changes in a way that makes older
+ * results stale. Records without a version are treated as version 1, so
+ * introducing the field did not invalidate existing digests; bumping it does.
+ */
+export const DIGEST_PROMPT_VERSION = 1;
+
 interface DigestBase {
   bookHash: string;
   model: string;
+  /** Prompt/schema version that produced this record. */
+  promptVersion?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -217,11 +226,13 @@ export function isChapterDigestDone(
   digest: ChapterDigest | undefined,
   contentHash: string,
   model?: string,
+  promptVersion: number = DIGEST_PROMPT_VERSION,
 ): boolean {
   if (digest?.status !== 'complete' || digest.contentHash !== contentHash) return false;
   // A digest written by another model is stale: switching models in settings
   // must regenerate chapters, not silently keep the old model's summaries.
-  return model === undefined || digest.model === model;
+  if (model !== undefined && digest.model !== model) return false;
+  return (digest.promptVersion ?? 1) === promptVersion;
 }
 
 /**
@@ -229,9 +240,18 @@ export function isChapterDigestDone(
  * ordered chapter digests. A changed chapter, model or grouping produces a
  * different hash, so a stored volume is only reused when its inputs match.
  */
-export function volumeInputHash(model: string, chapters: ChapterDigest[]): string {
+export function volumeInputHash(
+  model: string,
+  chapters: ChapterDigest[],
+  promptVersion: number = DIGEST_PROMPT_VERSION,
+): string {
+  // Version 1 keeps the pre-versioning hash so existing caches stay valid;
+  // a bump changes the fingerprint and forces the merge to run again.
+  const version = promptVersion > 1 ? [`prompt-v${promptVersion}`] : [];
   return hashContent(
-    [model, ...chapters.map((chapter) => `${chapter.id}:${chapter.contentHash}`)].join('\n'),
+    [model, ...version, ...chapters.map((chapter) => `${chapter.id}:${chapter.contentHash}`)].join(
+      '\n',
+    ),
   );
 }
 
@@ -242,14 +262,17 @@ export function bookInputHash(
   authorName: string | undefined,
   volumes: VolumeDigest[],
   upToSection?: number,
+  promptVersion: number = DIGEST_PROMPT_VERSION,
 ): string {
   const inputs = volumes.map((volume) => `${volume.id}:${volume.inputHash ?? volume.updatedAt}`);
+  const version = promptVersion > 1 ? [`prompt-v${promptVersion}`] : [];
   return hashContent(
     [
       model,
       bookTitle,
       authorName ?? '',
       upToSection === undefined ? 'full' : `upto:${upToSection}`,
+      ...version,
       ...inputs,
     ].join('\n'),
   );

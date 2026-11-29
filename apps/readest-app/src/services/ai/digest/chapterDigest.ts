@@ -8,6 +8,7 @@ import {
 } from './generate';
 import {
   chapterDigestId,
+  DIGEST_PROMPT_VERSION,
   hashContent,
   parseChapterDigestPayload,
   type ChapterDigest,
@@ -105,6 +106,31 @@ async function digestLongChapter(
   });
 }
 
+/** Whitespace- and punctuation-insensitive form used to check a quote. */
+function normalizeQuote(text: string): string {
+  return text
+    .replace(/[“”"'‘’「」『』]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Keep only the quotes that actually occur in the chapter.
+ *
+ * The model is asked for verbatim lines, but it sometimes paraphrases or
+ * fabricates one. A quote is the digest's strongest evidence, so an inexact
+ * one is worse than no quote at all. Very short fragments are dropped too:
+ * they match too easily to prove the line was real.
+ */
+export function verifiedQuotes(quotes: string[], sourceText: string): string[] {
+  const source = normalizeQuote(sourceText);
+  return quotes.filter((quote) => {
+    const normalized = normalizeQuote(quote);
+    return normalized.length >= 8 && source.includes(normalized);
+  });
+}
+
 /**
  * Summarize one chapter. Long chapters are map-reduced in parts; malformed
  * JSON gets one repair round (see {@link requestDigestJson}). Throws on
@@ -135,8 +161,10 @@ export async function generateChapterDigest(req: ChapterDigestRequest): Promise<
     contentHash: hashContent(text),
     status: 'complete',
     model: req.model,
+    promptVersion: DIGEST_PROMPT_VERSION,
     createdAt: now,
     updatedAt: now,
     ...payload,
+    quotes: verifiedQuotes(payload.quotes, text),
   };
 }

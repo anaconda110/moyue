@@ -1,6 +1,12 @@
 import type { AISettings } from '../types';
 import { DIGEST_MAX_OUTPUT_TOKENS, requestDigestJson } from './generate';
-import { bookDigestId, parseBookDigestPayload, type BookDigest, type VolumeDigest } from './types';
+import {
+  bookDigestId,
+  DIGEST_PROMPT_VERSION,
+  parseBookDigestPayload,
+  type BookDigest,
+  type VolumeDigest,
+} from './types';
 
 export interface BookDigestRequest {
   bookHash: string;
@@ -73,6 +79,7 @@ export async function generateBookDigest(req: BookDigestRequest): Promise<BookDi
     bookTitle: req.bookTitle,
     ...(req.upToSection !== undefined ? { sectionLimit: req.upToSection } : {}),
     model: req.model,
+    promptVersion: DIGEST_PROMPT_VERSION,
     createdAt: now,
     updatedAt: now,
     volumeIds: req.volumes.map((volume) => volume.id),

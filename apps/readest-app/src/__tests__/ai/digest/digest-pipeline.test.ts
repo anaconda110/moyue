@@ -437,6 +437,20 @@ describe('runDigestPipeline', () => {
     expect(second.book.id).toBe('bookhash:book:upto:1');
   });
 
+  test('drops a quote the model made up', async () => {
+    responder = (prompt) =>
+      prompt.includes('Digest the chapter')
+        ? JSON.stringify({
+            ...JSON.parse(CHAPTER_JSON),
+            quotes: ['Alpha text appears here', 'A line that was never written'],
+          })
+        : defaultResponder(prompt);
+
+    const result = await run({ bookDoc: makeBook(['Alpha text appears here.']) });
+
+    expect(result.chapters[0]?.quotes).toEqual(['Alpha text appears here']);
+  });
+
   test('counts cached chapters as covered on a second run', async () => {
     const store = new FakeDigestStore();
     await run({ store });
