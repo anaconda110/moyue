@@ -8,11 +8,13 @@ import {
 } from './generate';
 import {
   chapterDigestId,
+  DEFAULT_DIGEST_STYLE,
   DIGEST_PROMPT_VERSION,
   hashContent,
   parseChapterDigestPayload,
   type ChapterDigest,
   type ChapterDigestPayload,
+  type DigestStyle,
 } from './types';
 
 /** Above this the chapter is summarized in parts and merged, never truncated. */
@@ -31,8 +33,16 @@ export interface ChapterDigestRequest {
   settings: AISettings;
   /** Resolved once per run by the pipeline so the whole book uses one model. */
   model: string;
+  style?: DigestStyle;
   signal?: AbortSignal;
 }
+
+const STYLE_INSTRUCTIONS: Record<DigestStyle, string> = {
+  standard: '',
+  brief: 'Keep the summary to 80–120 words, list at most three events and at most one quote.',
+  study:
+    'Write 250–350 words that explain causes, consequences and important terms; list up to five events and up to three quotes.',
+};
 
 const SCHEMA = `{
   "summary": "200-300 words covering what happens and why it matters",
@@ -42,7 +52,13 @@ const SCHEMA = `{
   "quotes": ["at most three short verbatim lines worth keeping"]
 }`;
 
-function buildChapterPrompt(chapterTitle: string, body: string, partial: boolean): string {
+function buildChapterPrompt(
+  chapterTitle: string,
+  body: string,
+  partial: boolean,
+  style: DigestStyle,
+): string {
+  const styleNote = STYLE_INSTRUCTIONS[style];
   return `Digest the chapter "${chapterTitle}".
 ${partial ? 'The chapter was too long for one pass, so the notes below are ordered partial summaries of consecutive parts. Merge them; do not treat a part boundary as a scene break.' : 'The chapter text is supplied in full.'}
 
@@ -53,7 +69,7 @@ ${body}
 Reply with JSON of exactly this shape:
 ${SCHEMA}
 
-Use importance 1 for background detail, 2 for plot movement, 3 for turning points. Keep every array empty when the chapter has nothing for it.`;
+Use importance 1 for background detail, 2 for plot movement, 3 for turning points. Keep every array empty when the chapter has nothing for it.${styleNote ? `\n${styleNote}` : ''}`;
 }
 
 function buildPartialPrompt(
@@ -61,14 +77,21 @@ function buildPartialPrompt(
   part: string,
   index: number,
   total: number,
+  style: DigestStyle,
 ): string {
+  const lengthNote =
+    style === 'brief'
+      ? ' Keep the notes short: five sentences at most.'
+      : style === 'study'
+        ? ' Explain causes and consequences, not only what happens.'
+        : '';
   return `You are compressing part ${index + 1} of ${total} of the chapter "${chapterTitle}" so it can be merged with the other parts later.
 
 <PART>
 ${part}
 </PART>
 
-Write plain prose notes (no JSON, no headings) covering: what happens, who acts and why, what changes, what is set up or paid off, and any line worth quoting. Do not summarize parts you were not given.`;
+Write plain prose notes (no JSON, no headings) covering: what happens, who acts and why, what changes, what is set up or paid off, and any line worth quoting. Do not summarize parts you were not given.${lengthNote}`;
 }
 
 async function digestLongChapter(
@@ -84,12 +107,13 @@ async function digestLongChapter(
     minChunkSize: 200,
   }).map((part) => part.text);
 
+  const style = req.style ?? DEFAULT_DIGEST_STYLE;
   const notes: string[] = [];
   for (let index = 0; index < parts.length; index++) {
     req.signal?.throwIfAborted();
     const note = await callDigestModel({
       settings: req.settings,
-      prompt: buildPartialPrompt(req.chapterTitle, parts[index]!, index, parts.length),
+      prompt: buildPartialPrompt(req.chapterTitle, parts[index]!, index, parts.length, style),
       signal: req.signal,
       maxOutputTokens: DIGEST_PARTIAL_OUTPUT_TOKENS,
     });
@@ -99,7 +123,7 @@ async function digestLongChapter(
   req.signal?.throwIfAborted();
   return requestDigestJson({
     settings: req.settings,
-    prompt: buildChapterPrompt(req.chapterTitle, notes.join('\n\n'), true),
+    prompt: buildChapterPrompt(req.chapterTitle, notes.join('\n\n'), true, style),
     signal: req.signal,
     maxOutputTokens: DIGEST_MAX_OUTPUT_TOKENS,
     parse: parseChapterDigestPayload,
@@ -140,11 +164,12 @@ export async function generateChapterDigest(req: ChapterDigestRequest): Promise<
   const text = extractTextFromDocument(req.doc);
   if (!text.trim()) throw new Error('This chapter has no extractable text.');
 
+  const style = req.style ?? DEFAULT_DIGEST_STYLE;
   const payload =
     text.length <= MAX_SINGLE_CALL_CHARS
       ? await requestDigestJson({
           settings: req.settings,
-          prompt: buildChapterPrompt(req.chapterTitle, text, false),
+          prompt: buildChapterPrompt(req.chapterTitle, text, false, style),
           signal: req.signal,
           maxOutputTokens: DIGEST_MAX_OUTPUT_TOKENS,
           parse: parseChapterDigestPayload,
@@ -162,6 +187,7 @@ export async function generateChapterDigest(req: ChapterDigestRequest): Promise<
     status: 'complete',
     model: req.model,
     promptVersion: DIGEST_PROMPT_VERSION,
+    style,
     createdAt: now,
     updatedAt: now,
     ...payload,

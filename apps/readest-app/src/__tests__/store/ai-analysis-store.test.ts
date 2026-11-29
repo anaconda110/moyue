@@ -343,15 +343,17 @@ describe('aiAnalysisStore', () => {
       bookTitle: 'Test Book',
       settings,
       upToSection: 4,
+      style: 'brief',
     });
 
     await vi.waitFor(() => {
       expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.status).toBe('complete');
     });
     expect(runDigestPipelineMock.mock.calls[0]![0]).toEqual(
-      expect.objectContaining({ upToSection: 4 }),
+      expect.objectContaining({ upToSection: 4, style: 'brief' }),
     );
     expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.upToSection).toBe(4);
+    expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.style).toBe('brief');
   });
 
   test('loads the read-so-far digest for the current position', async () => {

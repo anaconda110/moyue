@@ -13,12 +13,14 @@ import {
 } from '@/services/ai/import/aiNovelReaderV2';
 import { runDigestPipeline } from '@/services/ai/digest/pipeline';
 import { bookDigestId } from '@/services/ai/digest/types';
-import type {
-  BookDigest,
-  ChapterDigest,
-  DigestCoverage,
-  DigestPhase,
-  VolumeDigest,
+import {
+  DEFAULT_DIGEST_STYLE,
+  type BookDigest,
+  type ChapterDigest,
+  type DigestCoverage,
+  type DigestPhase,
+  type DigestStyle,
+  type VolumeDigest,
 } from '@/services/ai/digest/types';
 import { aiStore } from '@/services/ai/storage/aiStore';
 import type { AIAnalysisReport, AISettings } from '@/services/ai/types';
@@ -42,6 +44,8 @@ export interface DigestRunState {
   coverage: DigestCoverage | null;
   /** Last section included; set for a read-so-far digest. */
   upToSection?: number;
+  /** Detail/shape of the digest. */
+  style?: DigestStyle;
   updatedAt: number;
 }
 
@@ -53,6 +57,7 @@ export interface DigestRunContext {
   settings: AISettings;
   /** Last section to cover; omit for the whole book. */
   upToSection?: number;
+  style?: DigestStyle;
 }
 
 interface AIAnalysisState {
@@ -326,6 +331,7 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
             ...emptyDigestRun(),
             ...stored,
             upToSection,
+            style: stored.book?.style ?? DEFAULT_DIGEST_STYLE,
             status: stored.book ? 'complete' : 'idle',
             phase: stored.book ? 'book' : null,
             updatedAt: Date.now(),
@@ -359,6 +365,7 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
           detail: undefined,
           error: undefined,
           upToSection: context.upToSection,
+          style: context.style ?? DEFAULT_DIGEST_STYLE,
           updatedAt: Date.now(),
         },
       },
@@ -374,6 +381,7 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
           settings: context.settings,
           signal: controller.signal,
           upToSection: context.upToSection,
+          style: context.style,
           // An unfinished run resumes and keeps the volumes it already built.
           // A finished digest is explicitly regenerated, so its merges are
           // rebuilt from the (possibly unchanged) chapters.
@@ -411,6 +419,7 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
               failedSections: result.failedSections,
               coverage: result.coverage,
               upToSection: context.upToSection,
+              style: context.style ?? DEFAULT_DIGEST_STYLE,
               updatedAt: Date.now(),
             },
           },

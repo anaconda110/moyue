@@ -30,6 +30,7 @@ import {
 } from '@/services/ai/adapters';
 import { getAnalysisReportId } from '@/services/ai/analysisService';
 import { askInChat } from '@/services/ai/askInChat';
+import type { DigestStyle } from '@/services/ai/digest/types';
 import type {
   AIAnalysisKind,
   AIAnalysisReport,
@@ -207,7 +208,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
   }, [deleteReport, report]);
 
   const handleStartDigest = useCallback(
-    (upToSection?: number) => {
+    (upToSection?: number, style?: DigestStyle) => {
       if (!aiEnabled || !aiSettings || !bookDoc) return;
       startDigest({
         bookDoc,
@@ -216,6 +217,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
         authorName,
         settings: aiSettings,
         upToSection,
+        style,
       });
     },
     [aiEnabled, aiSettings, authorName, bookDoc, bookHash, bookTitle, startDigest],

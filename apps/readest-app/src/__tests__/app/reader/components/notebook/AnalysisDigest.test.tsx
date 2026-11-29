@@ -192,7 +192,7 @@ describe('AnalysisDigest', () => {
     expect(h.loadDigests).toHaveBeenCalledWith('bookhash', 1);
 
     fireEvent.click(screen.getByRole('button', { name: /Generate digest/ }));
-    expect(onGenerate).toHaveBeenCalledWith(1);
+    expect(onGenerate).toHaveBeenCalledWith(1, 'standard');
   });
 
   test('warns before a whole-book digest and estimates its calls', () => {
@@ -207,7 +207,17 @@ describe('AnalysisDigest', () => {
     expect(screen.getByText(/About 5 model calls/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    expect(onGenerate).toHaveBeenCalledWith(undefined);
+    expect(onGenerate).toHaveBeenCalledWith(undefined, 'standard');
+  });
+
+  test('runs with the chosen summary style', () => {
+    const onGenerate = vi.fn();
+    renderDigest({ onGenerate, spoilerProtection: false });
+
+    fireEvent.change(screen.getByLabelText('Summary style'), { target: { value: 'brief' } });
+    fireEvent.click(screen.getByRole('button', { name: /Generate digest/ }));
+
+    expect(onGenerate).toHaveBeenCalledWith(undefined, 'brief');
   });
 
   test('jumps to a quote inside its chapter', async () => {

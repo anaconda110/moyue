@@ -13,6 +13,8 @@ import {
   bookDigestId,
   bookInputHash,
   chapterDigestId,
+  DEFAULT_DIGEST_STYLE,
+  DIGEST_PROMPT_VERSION,
   hashContent,
   isChapterDigestDone,
   volumeDigestId,
@@ -23,6 +25,7 @@ import {
   type DigestFailureReason,
   type DigestProgress,
   type DigestRecord,
+  type DigestStyle,
   type VolumeDigest,
 } from './types';
 
@@ -53,6 +56,8 @@ export interface DigestPipelineOptions {
    * The two produce separate book records and never overwrite each other.
    */
   upToSection?: number;
+  /** Detail/shape of the digest. Default `standard`. */
+  style?: DigestStyle;
   /**
    * Reuse a stored volume/book digest whose inputs are unchanged. Default
    * true, so resuming a cancelled run only pays for what is missing. Pass
@@ -201,6 +206,7 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
   const chaptersPerVolume = Math.max(1, options.chaptersPerVolume ?? DEFAULT_CHAPTERS_PER_VOLUME);
   const reuseMerges = options.reuseMerges ?? true;
   const upToSection = options.upToSection;
+  const style = options.style ?? DEFAULT_DIGEST_STYLE;
   const model = getAnalysisChatModelName(settings);
   const targets = collectSections(bookDoc, upToSection);
   const bookId = bookDigestId(bookHash, upToSection);
@@ -241,7 +247,7 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
 
       const contentHash = hashContent(text);
       const stored = storedChapters.get(target.index);
-      if (stored && isChapterDigestDone(stored, contentHash, model)) {
+      if (stored && isChapterDigestDone(stored, contentHash, model, DIGEST_PROMPT_VERSION, style)) {
         chapters.set(target.index, stored);
         skippedSections.push(target.index);
         chaptersDone += 1;
@@ -264,6 +270,7 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
           doc,
           settings,
           model,
+          style,
           signal,
         });
         if (stored) digest.createdAt = stored.createdAt;
@@ -328,7 +335,7 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
         detail: `${from + 1}–${to + 1}`,
       });
 
-      const inputHash = volumeInputHash(model, group);
+      const inputHash = volumeInputHash(model, group, DIGEST_PROMPT_VERSION, style);
       const stored = storedVolumes.get(volumeDigestId(bookHash, from, to));
       let volume: VolumeDigest;
       if (reuseMerges && stored?.inputHash === inputHash) {
@@ -341,6 +348,7 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
           chapters: group,
           settings,
           model,
+          style,
           signal,
         });
         volume.inputHash = inputHash;
@@ -372,6 +380,8 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
     options.authorName,
     volumes,
     upToSection,
+    DIGEST_PROMPT_VERSION,
+    style,
   );
   const reusedBook = reuseMerges && storedBook?.inputHash === bookInput ? storedBook : undefined;
   let book: BookDigest;
@@ -386,6 +396,7 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
       upToSection,
       settings,
       model,
+      style,
       signal,
     });
     book.inputHash = bookInput;

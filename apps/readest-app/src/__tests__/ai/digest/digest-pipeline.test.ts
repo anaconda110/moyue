@@ -426,6 +426,18 @@ describe('runDigestPipeline', () => {
     });
   });
 
+  test('regenerates chapters when the summary style changes', async () => {
+    const store = new FakeDigestStore();
+    await run({ store });
+    generateTextMock.mockClear();
+
+    const second = await run({ store, style: 'brief' });
+
+    expect(chapterCalls()).toHaveLength(3);
+    expect(second.chapters.every((chapter) => chapter.style === 'brief')).toBe(true);
+    expect(chapterCalls()[0]).toContain('80–120 words');
+  });
+
   test('reuses a stored read-so-far digest on a second run', async () => {
     const store = new FakeDigestStore();
     await run({ store, upToSection: 1 });

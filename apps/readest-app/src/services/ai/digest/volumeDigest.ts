@@ -1,10 +1,12 @@
 import type { AISettings } from '../types';
 import { DIGEST_MAX_OUTPUT_TOKENS, requestDigestJson } from './generate';
 import {
+  DEFAULT_DIGEST_STYLE,
   DIGEST_PROMPT_VERSION,
   parseVolumeDigestPayload,
   volumeDigestId,
   type ChapterDigest,
+  type DigestStyle,
   type VolumeDigest,
 } from './types';
 
@@ -17,8 +19,16 @@ export interface VolumeDigestRequest {
   chapters: ChapterDigest[];
   settings: AISettings;
   model: string;
+  style?: DigestStyle;
   signal?: AbortSignal;
 }
+
+const STYLE_NOTES: Record<DigestStyle, string> = {
+  standard: '',
+  brief: 'Keep the summary to 120–160 words, at most three arcs and at most two open threads.',
+  study:
+    'Write 350–450 words explaining how this arc develops across the chapters, with causes and consequences.',
+};
 
 const SCHEMA = `{
   "summary": "300-400 words covering this run of chapters as one arc",
@@ -51,6 +61,7 @@ export function renderChapterForMerge(digest: ChapterDigest): string {
 
 function buildVolumePrompt(req: VolumeDigestRequest): string {
   const chapters = req.chapters.map(renderChapterForMerge).join('\n\n');
+  const styleNote = STYLE_NOTES[req.style ?? DEFAULT_DIGEST_STYLE];
   return `Merge these chapter digests into one summary of chapters ${req.from + 1}–${req.to + 1}.
 
 <CHAPTER_DIGESTS>
@@ -60,7 +71,7 @@ ${chapters}
 Reply with JSON of exactly this shape:
 ${SCHEMA}
 
-Use only what the chapter digests say. Keep an arc only if it spans more than one chapter, and list a thread only if the chapters leave it unresolved.`;
+Use only what the chapter digests say. Keep an arc only if it spans more than one chapter, and list a thread only if the chapters leave it unresolved.${styleNote ? `\n${styleNote}` : ''}`;
 }
 
 /** Merge consecutive chapter digests into one volume digest. */
@@ -82,6 +93,7 @@ export async function generateVolumeDigest(req: VolumeDigestRequest): Promise<Vo
     to: req.to,
     model: req.model,
     promptVersion: DIGEST_PROMPT_VERSION,
+    style: req.style ?? DEFAULT_DIGEST_STYLE,
     createdAt: now,
     updatedAt: now,
     chapterIds: req.chapters.map((chapter) => chapter.id),

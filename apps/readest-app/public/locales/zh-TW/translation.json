@@ -3073,5 +3073,10 @@
   "Summarize the key characters and unresolved threads in \"{{title}}\".": "總結《{{title}}》的關鍵人物和未解決的線索。",
   "Summarize the key themes and unresolved questions in \"{{title}}\".": "總結《{{title}}》的核心主題和未解決的問題。",
   "Summarize the selected text with AI": "用 AI 總結選取文字",
-  "Summarize this passage and explain its role in the chapter: \"{{text}}\"": "總結這段話，並說明它在當前章節中的作用：「{{text}}」"
+  "Summarize this passage and explain its role in the chapter: \"{{text}}\"": "總結這段話，並說明它在當前章節中的作用：「{{text}}」",
+  "Summary style": "摘要風格",
+  "Standard": "標準",
+  "Brief": "簡報",
+  "Study guide": "學習指南",
+  "Regenerate to apply this style.": "重新生成後套用此風格。"
 }

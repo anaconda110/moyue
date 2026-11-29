@@ -21,12 +21,14 @@ import { useTranslation } from '@/hooks/useTranslation';
 import type { BookDoc } from '@/libs/document';
 import { askInChat } from '@/services/ai/askInChat';
 import { estimateDigestRun } from '@/services/ai/digest/estimate';
-import type {
-  BookDigest,
-  ChapterDigest,
-  DigestCoverage,
-  DigestFailureReason,
-  VolumeDigest,
+import {
+  DEFAULT_DIGEST_STYLE,
+  type BookDigest,
+  type ChapterDigest,
+  type DigestCoverage,
+  type DigestFailureReason,
+  type DigestStyle,
+  type VolumeDigest,
 } from '@/services/ai/digest/types';
 import { useAIAnalysisStore, type DigestRunState } from '@/store/aiAnalysisStore';
 import { useReaderStore } from '@/store/readerStore';
@@ -41,7 +43,7 @@ interface AnalysisDigestProps {
   spoilerProtection: boolean;
   aiEnabled: boolean;
   canGenerate: boolean;
-  onGenerate: (upToSection?: number) => void;
+  onGenerate: (upToSection?: number, style?: DigestStyle) => void;
 }
 
 type DigestScope = 'read-so-far' | 'full';
@@ -154,7 +156,14 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
   );
   const [confirmFull, setConfirmFull] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [style, setStyle] = useState<DigestStyle>(DEFAULT_DIGEST_STYLE);
   const upToSection = scope === 'read-so-far' ? sectionIndex : undefined;
+
+  // A stored digest was written in one style; show that until the reader
+  // picks another one for the next run.
+  useEffect(() => {
+    if (run?.book?.style) setStyle(run.book.style);
+  }, [run?.book?.style]);
 
   useEffect(() => {
     if (!bookHash) return;
@@ -218,8 +227,8 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
       setConfirmFull(true);
       return;
     }
-    onGenerate(upToSection);
-  }, [onGenerate, run?.book, scope, spoilerProtection, upToSection]);
+    onGenerate(upToSection, style);
+  }, [onGenerate, run?.book, scope, spoilerProtection, style, upToSection]);
 
   const switchScope = useCallback((next: DigestScope) => {
     setConfirmFull(false);
@@ -281,6 +290,23 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
     </div>
   );
 
+  const styleRow = (
+    <label className='text-base-content/50 flex items-center justify-between gap-2 text-[11px]'>
+      {_('Summary style')}
+      <select
+        aria-label={_('Summary style')}
+        className='bg-base-100 border-base-300 text-base-content rounded-md border px-1.5 py-0.5 text-xs'
+        value={style}
+        disabled={running}
+        onChange={(event) => setStyle(event.target.value as DigestStyle)}
+      >
+        <option value='standard'>{_('Standard')}</option>
+        <option value='brief'>{_('Brief')}</option>
+        <option value='study'>{_('Study guide')}</option>
+      </select>
+    </label>
+  );
+
   let body: React.ReactNode;
   if (confirmFull) {
     body = (
@@ -300,7 +326,7 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
             className='h-8 text-xs'
             onClick={() => {
               setConfirmFull(false);
-              onGenerate(undefined);
+              onGenerate(undefined, style);
             }}
           >
             {_('Continue')}
@@ -448,6 +474,10 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
   return (
     <div className='flex min-h-full flex-col gap-3'>
       {scopeToggle}
+      {styleRow}
+      {run?.book && run.book.style !== style && (
+        <p className='text-base-content/40 text-[11px]'>{_('Regenerate to apply this style.')}</p>
+      )}
       {body}
     </div>
   );

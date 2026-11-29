@@ -9,6 +9,11 @@
 
 export type DigestKind = 'chapter' | 'volume' | 'book';
 
+/** How much detail and what shape the digest aims for. */
+export type DigestStyle = 'standard' | 'brief' | 'study';
+
+export const DEFAULT_DIGEST_STYLE: DigestStyle = 'standard';
+
 /** Why one section produced no digest. Persisted so the UI can explain gaps. */
 export type DigestFailureReason = 'content-policy' | 'empty-response' | 'parse-error' | 'transport';
 
@@ -39,6 +44,8 @@ interface DigestBase {
   model: string;
   /** Prompt/schema version that produced this record. */
   promptVersion?: number;
+  /** Style used to produce this record; absent means standard. */
+  style?: DigestStyle;
   createdAt: number;
   updatedAt: number;
 }
@@ -227,12 +234,14 @@ export function isChapterDigestDone(
   contentHash: string,
   model?: string,
   promptVersion: number = DIGEST_PROMPT_VERSION,
+  style: DigestStyle = DEFAULT_DIGEST_STYLE,
 ): boolean {
   if (digest?.status !== 'complete' || digest.contentHash !== contentHash) return false;
   // A digest written by another model is stale: switching models in settings
   // must regenerate chapters, not silently keep the old model's summaries.
   if (model !== undefined && digest.model !== model) return false;
-  return (digest.promptVersion ?? 1) === promptVersion;
+  if ((digest.promptVersion ?? 1) !== promptVersion) return false;
+  return (digest.style ?? DEFAULT_DIGEST_STYLE) === style;
 }
 
 /**
@@ -244,14 +253,19 @@ export function volumeInputHash(
   model: string,
   chapters: ChapterDigest[],
   promptVersion: number = DIGEST_PROMPT_VERSION,
+  style: DigestStyle = DEFAULT_DIGEST_STYLE,
 ): string {
-  // Version 1 keeps the pre-versioning hash so existing caches stay valid;
-  // a bump changes the fingerprint and forces the merge to run again.
+  // Version 1 and the standard style keep the pre-existing hash so stored
+  // caches stay valid; a bump or another style forces the merge to run again.
   const version = promptVersion > 1 ? [`prompt-v${promptVersion}`] : [];
+  const styleToken = style === DEFAULT_DIGEST_STYLE ? [] : [`style-${style}`];
   return hashContent(
-    [model, ...version, ...chapters.map((chapter) => `${chapter.id}:${chapter.contentHash}`)].join(
-      '\n',
-    ),
+    [
+      model,
+      ...version,
+      ...styleToken,
+      ...chapters.map((chapter) => `${chapter.id}:${chapter.contentHash}`),
+    ].join('\n'),
   );
 }
 
@@ -263,9 +277,11 @@ export function bookInputHash(
   volumes: VolumeDigest[],
   upToSection?: number,
   promptVersion: number = DIGEST_PROMPT_VERSION,
+  style: DigestStyle = DEFAULT_DIGEST_STYLE,
 ): string {
   const inputs = volumes.map((volume) => `${volume.id}:${volume.inputHash ?? volume.updatedAt}`);
   const version = promptVersion > 1 ? [`prompt-v${promptVersion}`] : [];
+  const styleToken = style === DEFAULT_DIGEST_STYLE ? [] : [`style-${style}`];
   return hashContent(
     [
       model,
@@ -273,6 +289,7 @@ export function bookInputHash(
       authorName ?? '',
       upToSection === undefined ? 'full' : `upto:${upToSection}`,
       ...version,
+      ...styleToken,
       ...inputs,
     ].join('\n'),
   );

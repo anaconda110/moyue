@@ -191,6 +191,21 @@ describe('isChapterDigestDone', () => {
       isChapterDigestDone({ ...digest, promptVersion: 2 }, digest.contentHash, 'model-a', 2),
     ).toBe(true);
   });
+
+  test('treats a digest written in another style as stale', () => {
+    expect(
+      isChapterDigestDone(
+        { ...digest, style: 'standard' },
+        digest.contentHash,
+        'model-a',
+        1,
+        'brief',
+      ),
+    ).toBe(false);
+    expect(
+      isChapterDigestDone({ ...digest, style: 'brief' }, digest.contentHash, 'model-a', 1, 'brief'),
+    ).toBe(true);
+  });
 });
 
 describe('prompt-versioned merge hashes', () => {
@@ -208,6 +223,9 @@ describe('prompt-versioned merge hashes', () => {
     expect(volumeInputHash('m', [chapter], 1)).not.toBe(volumeInputHash('m', [chapter], 2));
     expect(bookInputHash('m', 'Book', 'Author', [volume], undefined, 1)).not.toBe(
       bookInputHash('m', 'Book', 'Author', [volume], undefined, 2),
+    );
+    expect(volumeInputHash('m', [chapter], 1, 'standard')).not.toBe(
+      volumeInputHash('m', [chapter], 1, 'brief'),
     );
   });
 });

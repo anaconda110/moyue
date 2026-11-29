@@ -167,5 +167,10 @@
   "Summarize the key themes and unresolved questions in \"{{title}}\".": "Summarize the key themes and unresolved questions in \"{{title}}\".",
   "Ask AI": "Ask AI",
   "Summarize the selected text with AI": "Summarize the selected text with AI",
-  "Summarize this passage and explain its role in the chapter: \"{{text}}\"": "Summarize this passage and explain its role in the chapter: \"{{text}}\""
+  "Summarize this passage and explain its role in the chapter: \"{{text}}\"": "Summarize this passage and explain its role in the chapter: \"{{text}}\"",
+  "Summary style": "Summary style",
+  "Standard": "Standard",
+  "Brief": "Brief",
+  "Study guide": "Study guide",
+  "Regenerate to apply this style.": "Regenerate to apply this style."
 }
