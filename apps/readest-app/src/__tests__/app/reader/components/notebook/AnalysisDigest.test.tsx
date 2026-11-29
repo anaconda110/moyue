@@ -221,6 +221,30 @@ describe('AnalysisDigest', () => {
     });
   });
 
+  test('jumps to the first mention of a character', async () => {
+    h.digestRuns = {
+      bookhash: run({
+        status: 'complete',
+        phase: 'book',
+        book,
+        volumes: [volume],
+        chapters: [{ ...chapter, characters: [{ name: 'Mira', change: 'takes command' }] }],
+        coverage: { total: 1, completed: 1, skipped: 0, failed: [] },
+      }),
+    };
+
+    renderDigest();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mira' }));
+
+    await waitFor(() => {
+      expect(h.search).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: 'section', index: 1, query: 'Mira' }),
+      );
+      expect(h.goTo).toHaveBeenCalledWith('/body/1!/4/2', { focus: true });
+    });
+  });
+
   test('falls back to the chapter when the quote is not found', async () => {
     h.search.mockImplementation(async function* () {
       yield* [];

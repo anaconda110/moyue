@@ -118,7 +118,7 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
   // Quotes are verbatim, so a section-scoped search finds the exact passage.
   // Events are model-written and may not exist word for word; they keep
   // jumping to the chapter start.
-  const jumpToQuote = useCallback(
+  const jumpToText = useCallback(
     async (targetSection: number, quote: string) => {
       const view = getView(bookKey);
       if (!view) return;
@@ -271,7 +271,7 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
           <DigestCollections
             run={run}
             onJumpToSection={jumpToSection}
-            onJumpToQuote={jumpToQuote}
+            onJumpToText={jumpToText}
             showVolumes={false}
           />
         )}
@@ -312,7 +312,7 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
         <DigestCollections
           run={run}
           onJumpToSection={jumpToSection}
-          onJumpToQuote={jumpToQuote}
+          onJumpToText={jumpToText}
           showVolumes
         />
       </div>
@@ -504,12 +504,12 @@ function DigestFailure({
 function DigestCollections({
   run,
   onJumpToSection,
-  onJumpToQuote,
+  onJumpToText,
   showVolumes,
 }: {
   run: DigestRunState;
   onJumpToSection: (sectionIndex: number) => void;
-  onJumpToQuote: (sectionIndex: number, quote: string) => void;
+  onJumpToText: (sectionIndex: number, quote: string) => void;
   showVolumes: boolean;
 }) {
   const _ = useTranslation();
@@ -534,7 +534,7 @@ function DigestCollections({
                 key={chapter.id}
                 chapter={chapter}
                 onJumpToSection={onJumpToSection}
-                onJumpToQuote={onJumpToQuote}
+                onJumpToText={onJumpToText}
               />
             ))}
           </div>
@@ -579,11 +579,11 @@ function VolumeEntry({ volume }: { volume: VolumeDigest }) {
 function ChapterEntry({
   chapter,
   onJumpToSection,
-  onJumpToQuote,
+  onJumpToText,
 }: {
   chapter: ChapterDigest;
   onJumpToSection: (sectionIndex: number) => void;
-  onJumpToQuote: (sectionIndex: number, quote: string) => void;
+  onJumpToText: (sectionIndex: number, quote: string) => void;
 }) {
   const _ = useTranslation();
   const failed = chapter.status === 'failed';
@@ -605,6 +605,27 @@ function ChapterEntry({
         ) : (
           <>
             <p>{chapter.summary}</p>
+            {chapter.characters.length > 0 && (
+              <div className='space-y-1'>
+                <p className='text-base-content/50 text-[11px] font-medium'>{_('Characters')}</p>
+                <ul className='space-y-0.5'>
+                  {chapter.characters.map((character, index) => (
+                    <li key={`${character.name}-${index}`}>
+                      <button
+                        type='button'
+                        onClick={() => onJumpToText(chapter.sectionIndex, character.name)}
+                        className='text-primary hover:underline'
+                      >
+                        {character.name}
+                      </button>
+                      {character.change && (
+                        <span className='text-base-content/60'> — {character.change}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {chapter.quotes.length > 0 && (
               <div className='space-y-1'>
                 <p className='text-base-content/50 text-[11px] font-medium'>{_('Quotes')}</p>
@@ -613,7 +634,7 @@ function ChapterEntry({
                     <li key={`quote-${index}`}>
                       <button
                         type='button'
-                        onClick={() => onJumpToQuote(chapter.sectionIndex, quote)}
+                        onClick={() => onJumpToText(chapter.sectionIndex, quote)}
                         className='text-base-content/70 hover:text-base-content text-left italic'
                       >
                         “{quote}”
