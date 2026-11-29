@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { AnalysisDigest } from '@/app/reader/components/notebook/AnalysisDigest';
@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   digestRuns: {} as Record<string, DigestRunState>,
   loadDigests: vi.fn(async () => {}),
   goTo: vi.fn(),
+  search: vi.fn(),
 }));
 
 vi.mock('@/store/aiAnalysisStore', () => ({
@@ -24,7 +25,7 @@ vi.mock('@/store/aiAnalysisStore', () => ({
 
 vi.mock('@/store/readerStore', () => ({
   useReaderStore: (selector: (state: { getView: () => unknown }) => unknown) =>
-    selector({ getView: () => ({ goTo: h.goTo }) }),
+    selector({ getView: () => ({ goTo: h.goTo, search: h.search, clearSearch: vi.fn() }) }),
 }));
 
 vi.mock('@/hooks/useTranslation', () => ({
@@ -119,7 +120,9 @@ function renderDigest(
   props: Partial<{
     aiEnabled: boolean;
     canGenerate: boolean;
-    onGenerate: () => void;
+    onGenerate: (upToSection?: number) => void;
+    spoilerProtection: boolean;
+    sectionIndex: number;
   }> = {},
 ) {
   const onGenerate = props.onGenerate ?? vi.fn();
@@ -128,6 +131,8 @@ function renderDigest(
       bookKey='bookhash-0'
       bookHash='bookhash'
       bookDoc={bookDoc}
+      sectionIndex={props.sectionIndex ?? 1}
+      spoilerProtection={props.spoilerProtection ?? false}
       aiEnabled={props.aiEnabled ?? true}
       canGenerate={props.canGenerate ?? true}
       onGenerate={onGenerate}
@@ -140,6 +145,14 @@ beforeEach(() => {
   h.digestRuns = {};
   h.loadDigests.mockClear();
   h.goTo.mockClear();
+  h.search.mockReset();
+  h.search.mockImplementation(async function* () {
+    yield {
+      index: 1,
+      label: 'Chapter Two',
+      subitems: [{ cfi: '/body/1!/4/2', excerpt: {} }],
+    };
+  });
 });
 
 afterEach(cleanup);
@@ -154,6 +167,82 @@ describe('AnalysisDigest', () => {
 
     expect(onGenerate).toHaveBeenCalledOnce();
     expect(h.loadDigests).toHaveBeenCalledWith('bookhash');
+  });
+
+  test('defaults to read-so-far when spoiler protection is on', () => {
+    const onGenerate = vi.fn();
+    renderDigest({ onGenerate, spoilerProtection: true, sectionIndex: 1 });
+
+    expect(screen.getByRole('button', { name: 'Read so far' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    expect(h.loadDigests).toHaveBeenCalledWith('bookhash', 1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Generate digest/ }));
+    expect(onGenerate).toHaveBeenCalledWith(1);
+  });
+
+  test('warns before a whole-book digest and estimates its calls', () => {
+    const onGenerate = vi.fn();
+    renderDigest({ onGenerate, spoilerProtection: true, sectionIndex: 1 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Whole book' }));
+    fireEvent.click(screen.getByRole('button', { name: /Generate digest/ }));
+
+    expect(onGenerate).not.toHaveBeenCalled();
+    expect(screen.getByText(/including chapters you have not read yet/)).toBeTruthy();
+    expect(screen.getByText(/About 5 model calls/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(onGenerate).toHaveBeenCalledWith(undefined);
+  });
+
+  test('jumps to a quote inside its chapter', async () => {
+    h.digestRuns = {
+      bookhash: run({
+        status: 'complete',
+        phase: 'book',
+        book,
+        volumes: [volume],
+        chapters: [{ ...chapter, quotes: ['We ride at dawn.'] }],
+        coverage: { total: 1, completed: 1, skipped: 0, failed: [] },
+      }),
+    };
+
+    renderDigest();
+
+    fireEvent.click(screen.getByRole('button', { name: /We ride at dawn/ }));
+
+    await waitFor(() => {
+      expect(h.search).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: 'section', index: 1, query: 'We ride at dawn.' }),
+      );
+      expect(h.goTo).toHaveBeenCalledWith('/body/1!/4/2', { focus: true });
+    });
+  });
+
+  test('falls back to the chapter when the quote is not found', async () => {
+    h.search.mockImplementation(async function* () {
+      yield* [];
+    });
+    h.digestRuns = {
+      bookhash: run({
+        status: 'complete',
+        phase: 'book',
+        book,
+        volumes: [volume],
+        chapters: [{ ...chapter, quotes: ['We ride at dawn.'] }],
+        coverage: { total: 1, completed: 1, skipped: 0, failed: [] },
+      }),
+    };
+
+    renderDigest();
+
+    fireEvent.click(screen.getByRole('button', { name: /We ride at dawn/ }));
+
+    await waitFor(() => {
+      expect(h.goTo).toHaveBeenCalledWith('/body/1', { focus: true });
+    });
   });
 
   test('shows chapter progress with the current chapter', () => {

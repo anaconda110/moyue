@@ -7,6 +7,8 @@ export interface BookDigestRequest {
   bookTitle: string;
   authorName?: string;
   volumes: VolumeDigest[];
+  /** Last section included; set for a spoiler-safe read-so-far digest. */
+  upToSection?: number;
   settings: AISettings;
   model: string;
   signal?: AbortSignal;
@@ -33,6 +35,10 @@ export function renderVolumeForMerge(volume: VolumeDigest): string {
 
 function buildBookPrompt(req: BookDigestRequest): string {
   const volumes = req.volumes.map(renderVolumeForMerge).join('\n\n');
+  const scope =
+    req.upToSection === undefined
+      ? 'The logline must stand alone. Cover the whole arc, not just the opening. Use only what the volume digests say, and keep a thread only if it is still open at the end.'
+      : `This is a read-so-far digest of chapters 1–${req.upToSection + 1}, which is as far as the reader has read. Summarize what has happened so far in the logline, themes and structure. Do not speculate about later events or reveal anything beyond these chapters.`;
   return `Write the whole-book digest of "${req.bookTitle}"${req.authorName ? ` by ${req.authorName}` : ''} from these volume summaries.
 
 <VOLUME_DIGESTS>
@@ -42,7 +48,7 @@ ${volumes}
 Reply with JSON of exactly this shape:
 ${SCHEMA}
 
-The logline must stand alone. Cover the whole arc, not just the opening. Use only what the volume digests say, and keep a thread only if it is still open at the end.`;
+${scope}`;
 }
 
 /** Merge every volume digest into the whole-book digest. */
@@ -62,9 +68,10 @@ export async function generateBookDigest(req: BookDigestRequest): Promise<BookDi
   const now = Date.now();
   return {
     kind: 'book',
-    id: bookDigestId(req.bookHash),
+    id: bookDigestId(req.bookHash, req.upToSection),
     bookHash: req.bookHash,
     bookTitle: req.bookTitle,
+    ...(req.upToSection !== undefined ? { sectionLimit: req.upToSection } : {}),
     model: req.model,
     createdAt: now,
     updatedAt: now,

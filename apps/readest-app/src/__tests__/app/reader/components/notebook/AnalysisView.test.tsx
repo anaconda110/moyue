@@ -11,7 +11,9 @@ const BOOK_HASH = 'bookhash';
 const h = vi.hoisted(() => ({
   // Stable identity: the real store hands back the same object until settings
   // change, and the component memoizes its backend on it.
-  settings: { aiSettings: { enabled: true, provider: 'ollama' } },
+  settings: {
+    aiSettings: { enabled: true, provider: 'ollama', spoilerProtection: false },
+  },
   reports: {} as Record<string, unknown>,
   loadedBooks: {} as Record<string, boolean>,
   loadingBooks: {} as Record<string, boolean>,
@@ -151,6 +153,7 @@ function renderView() {
 
 beforeEach(() => {
   h.settings.aiSettings.enabled = true;
+  h.settings.aiSettings.spoilerProtection = false;
   h.reports = {};
   h.loadedBooks = { [BOOK_HASH]: true };
   h.loadingBooks = {};
@@ -311,9 +314,19 @@ describe('AnalysisView', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Digest' }));
 
-    expect(screen.getByText('Whole-book digest')).toBeTruthy();
+    // The scope button and the panel header both read "Digest".
+    expect(screen.getAllByText('Digest')).toHaveLength(2);
     expect(screen.getByText('No digest yet')).toBeTruthy();
     expect(h.loadDigests).toHaveBeenCalledWith(BOOK_HASH);
+  });
+
+  test('loads the digest up to the current position when spoiler protection is on', () => {
+    h.settings.aiSettings.spoilerProtection = true;
+    renderView();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Digest' }));
+
+    expect(h.loadDigests).toHaveBeenCalledWith(BOOK_HASH, 3);
   });
 
   test('asks for AI to be enabled when it is off', () => {

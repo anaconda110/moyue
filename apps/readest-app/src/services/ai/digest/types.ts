@@ -89,6 +89,11 @@ export interface BookDigest extends DigestBase {
   coverage?: DigestCoverage;
   /** Fingerprint of the model and volume digests this was built from. */
   inputHash?: string;
+  /**
+   * Last section included when this is a read-so-far digest. Absent on a
+   * whole-book digest (and on records written before read-so-far existed).
+   */
+  sectionLimit?: number;
 }
 
 export type DigestRecord = ChapterDigest | VolumeDigest | BookDigest;
@@ -185,8 +190,12 @@ export function volumeDigestId(bookHash: string, from: number, to: number): stri
   return `${bookHash}:volume:${from}-${to}`;
 }
 
-export function bookDigestId(bookHash: string): string {
-  return `${bookHash}:book`;
+/**
+ * A whole-book digest and a read-so-far digest live side by side: the former
+ * is `${bookHash}:book`, the latter names the last section it covers.
+ */
+export function bookDigestId(bookHash: string, upToSection?: number): string {
+  return upToSection === undefined ? `${bookHash}:book` : `${bookHash}:book:upto:${upToSection}`;
 }
 
 /**
@@ -232,9 +241,18 @@ export function bookInputHash(
   bookTitle: string,
   authorName: string | undefined,
   volumes: VolumeDigest[],
+  upToSection?: number,
 ): string {
   const inputs = volumes.map((volume) => `${volume.id}:${volume.inputHash ?? volume.updatedAt}`);
-  return hashContent([model, bookTitle, authorName ?? '', ...inputs].join('\n'));
+  return hashContent(
+    [
+      model,
+      bookTitle,
+      authorName ?? '',
+      upToSection === undefined ? 'full' : `upto:${upToSection}`,
+      ...inputs,
+    ].join('\n'),
+  );
 }
 
 /** Pull a JSON object out of model output, tolerating Markdown fences and prose. */

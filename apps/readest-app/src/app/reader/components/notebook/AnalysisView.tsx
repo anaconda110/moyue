@@ -202,16 +202,20 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
     if (report) void deleteReport(report.id);
   }, [deleteReport, report]);
 
-  const handleStartDigest = useCallback(() => {
-    if (!aiEnabled || !aiSettings || !bookDoc) return;
-    startDigest({
-      bookDoc,
-      bookHash,
-      bookTitle,
-      authorName,
-      settings: aiSettings,
-    });
-  }, [aiEnabled, aiSettings, authorName, bookDoc, bookHash, bookTitle, startDigest]);
+  const handleStartDigest = useCallback(
+    (upToSection?: number) => {
+      if (!aiEnabled || !aiSettings || !bookDoc) return;
+      startDigest({
+        bookDoc,
+        bookHash,
+        bookTitle,
+        authorName,
+        settings: aiSettings,
+        upToSection,
+      });
+    },
+    [aiEnabled, aiSettings, authorName, bookDoc, bookHash, bookTitle, startDigest],
+  );
 
   const handleSourceClick = useCallback(
     (source: AIAnalysisSource) => {
@@ -223,7 +227,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
 
   const scopeTitle =
     kind === 'digest'
-      ? _('Whole-book digest')
+      ? _('Digest')
       : kind === 'chapter'
         ? chapterTitle || _('This chapter')
         : _('Whole book');
@@ -272,13 +276,13 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
                 <XIcon className='size-3.5' />
                 {_('Cancel')}
               </Button>
-            ) : aiEnabled ? (
+            ) : aiEnabled && kind !== 'digest' ? (
               <Button
                 size='sm'
                 className='h-8 px-2.5 text-xs'
                 disabled={!canGenerate}
                 title={kind === 'book' && !indexed ? _('Index this book first') : undefined}
-                onClick={kind === 'digest' ? handleStartDigest : handleGenerate}
+                onClick={handleGenerate}
               >
                 {hasResult ? (
                   <RotateCwIcon className='size-3.5' />
@@ -315,6 +319,8 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
             bookKey={bookKey}
             bookHash={bookHash}
             bookDoc={bookDoc}
+            sectionIndex={sectionIndex}
+            spoilerProtection={aiSettings?.spoilerProtection === true}
             aiEnabled={aiEnabled}
             canGenerate={canGenerate}
             onGenerate={handleStartDigest}

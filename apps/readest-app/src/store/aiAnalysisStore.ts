@@ -12,6 +12,7 @@ import {
   type AiNovelReaderV2ImportContext,
 } from '@/services/ai/import/aiNovelReaderV2';
 import { runDigestPipeline } from '@/services/ai/digest/pipeline';
+import { bookDigestId } from '@/services/ai/digest/types';
 import type {
   BookDigest,
   ChapterDigest,
@@ -39,6 +40,8 @@ export interface DigestRunState {
   failedSections: number[];
   /** How much of the book the digest covers; null until a run finishes. */
   coverage: DigestCoverage | null;
+  /** Last section included; set for a read-so-far digest. */
+  upToSection?: number;
   updatedAt: number;
 }
 
@@ -48,6 +51,8 @@ export interface DigestRunContext {
   bookTitle: string;
   authorName?: string;
   settings: AISettings;
+  /** Last section to cover; omit for the whole book. */
+  upToSection?: number;
 }
 
 interface AIAnalysisState {
@@ -63,7 +68,7 @@ interface AIAnalysisState {
   deleteReport: (reportId: string) => Promise<void>;
 
   digestRuns: Record<string, DigestRunState>;
-  loadDigests: (bookHash: string) => Promise<void>;
+  loadDigests: (bookHash: string, upToSection?: number) => Promise<void>;
   startDigest: (context: DigestRunContext) => void;
   cancelDigest: (bookHash: string) => void;
 }
@@ -101,8 +106,11 @@ export function emptyDigestRun(): DigestRunState {
   };
 }
 
-/** Read whatever the pipeline already persisted for this book. */
-async function readStoredDigests(bookHash: string): Promise<{
+/** Read whatever the pipeline already persisted for this book and scope. */
+async function readStoredDigests(
+  bookHash: string,
+  upToSection?: number,
+): Promise<{
   chapters: ChapterDigest[];
   volumes: VolumeDigest[];
   book: BookDigest | null;
@@ -110,13 +118,26 @@ async function readStoredDigests(bookHash: string): Promise<{
   coverage: DigestCoverage | null;
 }> {
   const records = await aiStore.getDigests(bookHash);
+  const book =
+    records.find(
+      (record): record is BookDigest =>
+        record.kind === 'book' && record.id === bookDigestId(bookHash, upToSection),
+    ) ?? null;
+  const volumeIds = new Set(book?.volumeIds ?? []);
   const chapters = records
-    .filter((record): record is ChapterDigest => record.kind === 'chapter')
+    .filter(
+      (record): record is ChapterDigest =>
+        record.kind === 'chapter' &&
+        (upToSection === undefined || record.sectionIndex <= upToSection),
+    )
     .sort((a, b) => a.sectionIndex - b.sectionIndex);
   const volumes = records
-    .filter((record): record is VolumeDigest => record.kind === 'volume')
+    .filter(
+      (record): record is VolumeDigest =>
+        record.kind === 'volume' &&
+        (book ? volumeIds.has(record.id) : upToSection === undefined || record.to <= upToSection),
+    )
     .sort((a, b) => a.from - b.from);
-  const book = records.find((record): record is BookDigest => record.kind === 'book') ?? null;
   return {
     chapters,
     volumes,
@@ -293,10 +314,10 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
     void persistReport(cancelled);
   },
 
-  loadDigests: async (bookHash) => {
+  loadDigests: async (bookHash, upToSection) => {
     if (!bookHash || get().digestRuns[bookHash]?.status === 'running') return;
     try {
-      const stored = await readStoredDigests(bookHash);
+      const stored = await readStoredDigests(bookHash, upToSection);
       if (get().digestRuns[bookHash]?.status === 'running') return;
       set((state) => ({
         digestRuns: {
@@ -304,6 +325,7 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
           [bookHash]: {
             ...emptyDigestRun(),
             ...stored,
+            upToSection,
             status: stored.book ? 'complete' : 'idle',
             phase: stored.book ? 'book' : null,
             updatedAt: Date.now(),
@@ -336,6 +358,7 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
           total: 0,
           detail: undefined,
           error: undefined,
+          upToSection: context.upToSection,
           updatedAt: Date.now(),
         },
       },
@@ -350,6 +373,7 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
           authorName: context.authorName,
           settings: context.settings,
           signal: controller.signal,
+          upToSection: context.upToSection,
           // An unfinished run resumes and keeps the volumes it already built.
           // A finished digest is explicitly regenerated, so its merges are
           // rebuilt from the (possibly unchanged) chapters.
@@ -386,6 +410,7 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
               book: result.book,
               failedSections: result.failedSections,
               coverage: result.coverage,
+              upToSection: context.upToSection,
               updatedAt: Date.now(),
             },
           },
@@ -395,7 +420,7 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
         const cancelled = controller.signal.aborted || (error as Error)?.name === 'AbortError';
         let stored: Awaited<ReturnType<typeof readStoredDigests>> | null = null;
         try {
-          stored = await readStoredDigests(bookHash);
+          stored = await readStoredDigests(bookHash, context.upToSection);
         } catch {
           // Keep the in-memory run; the failure still needs to surface.
         }
@@ -442,7 +467,7 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
     // The pipeline persists each chapter as it finishes; keep those.
     void (async () => {
       try {
-        const stored = await readStoredDigests(bookHash);
+        const stored = await readStoredDigests(bookHash, current.upToSection);
         set((state) => {
           const run = state.digestRuns[bookHash];
           if (run?.status !== 'cancelled') return state;

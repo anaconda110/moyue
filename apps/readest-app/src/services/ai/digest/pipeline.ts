@@ -6,9 +6,11 @@ import type { AISettings } from '../types';
 import { extractTextFromDocument } from '../utils/chunker';
 import { generateBookDigest } from './bookDigest';
 import { generateChapterDigest } from './chapterDigest';
+import { countsForDigest, DEFAULT_CHAPTERS_PER_VOLUME } from './estimate';
 import { digestFailureReason } from './generate';
 import { generateVolumeDigest } from './volumeDigest';
 import {
+  bookDigestId,
   bookInputHash,
   chapterDigestId,
   hashContent,
@@ -25,7 +27,6 @@ import {
 } from './types';
 
 export const DEFAULT_DIGEST_CONCURRENCY = 2;
-export const DEFAULT_CHAPTERS_PER_VOLUME = 10;
 
 /** The subset of `aiStore` the pipeline needs; injectable for tests. */
 export interface DigestStore {
@@ -46,6 +47,12 @@ export interface DigestPipelineOptions {
   concurrency?: number;
   /** Chapters merged into one volume. Default 10. */
   chaptersPerVolume?: number;
+  /**
+   * Last section (inclusive) to summarize. Set to the reader's current
+   * section for a spoiler-safe "read so far" digest; omit for the whole book.
+   * The two produce separate book records and never overwrite each other.
+   */
+  upToSection?: number;
   /**
    * Reuse a stored volume/book digest whose inputs are unchanged. Default
    * true, so resuming a cancelled run only pays for what is missing. Pass
@@ -88,12 +95,11 @@ function chapterTitleFor(toc: TOCItem[], sectionIndex: number): string {
   return toc[0]?.label || `Section ${sectionIndex + 1}`;
 }
 
-function collectSections(bookDoc: BookDoc): SectionTarget[] {
+function collectSections(bookDoc: BookDoc, upToSection?: number): SectionTarget[] {
   const toc = bookDoc.toc ?? [];
   const targets: SectionTarget[] = [];
   (bookDoc.sections ?? []).forEach((item, index) => {
-    // Non-linear spine items (covers, colophons) are not part of the story.
-    if (item.linear === 'no' || item.size <= 0) return;
+    if (!countsForDigest(item, index, upToSection)) return;
     targets.push({ index, item, title: chapterTitleFor(toc, index) });
   });
   return targets;
@@ -194,8 +200,10 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_DIGEST_CONCURRENCY);
   const chaptersPerVolume = Math.max(1, options.chaptersPerVolume ?? DEFAULT_CHAPTERS_PER_VOLUME);
   const reuseMerges = options.reuseMerges ?? true;
+  const upToSection = options.upToSection;
   const model = getAnalysisChatModelName(settings);
-  const targets = collectSections(bookDoc);
+  const targets = collectSections(bookDoc, upToSection);
+  const bookId = bookDigestId(bookHash, upToSection);
 
   const existing = await store.getDigests(bookHash);
   const storedChapters = new Map<number, ChapterDigest>();
@@ -204,7 +212,7 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
   for (const record of existing) {
     if (record.kind === 'chapter') storedChapters.set(record.sectionIndex, record);
     else if (record.kind === 'volume') storedVolumes.set(record.id, record);
-    else storedBook = record;
+    else if (record.id === bookId) storedBook = record;
   }
 
   const chapters = new Map<number, ChapterDigest>();
@@ -358,7 +366,13 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
       .sort((a, b) => a.sectionIndex - b.sectionIndex),
   };
 
-  const bookInput = bookInputHash(model, options.bookTitle, options.authorName, volumes);
+  const bookInput = bookInputHash(
+    model,
+    options.bookTitle,
+    options.authorName,
+    volumes,
+    upToSection,
+  );
   const reusedBook = reuseMerges && storedBook?.inputHash === bookInput ? storedBook : undefined;
   let book: BookDigest;
   if (reusedBook) {
@@ -369,6 +383,7 @@ export async function runDigestPipeline(options: DigestPipelineOptions): Promise
       bookTitle: options.bookTitle,
       authorName: options.authorName,
       volumes,
+      upToSection,
       settings,
       model,
       signal,

@@ -326,6 +326,77 @@ describe('aiAnalysisStore', () => {
     );
   });
 
+  test('starts a digest at the reader position', async () => {
+    runDigestPipelineMock.mockResolvedValue({
+      chapters: [],
+      volumes: [],
+      book: { id: 'book-hash:book:upto:4', logline: 'So far.' },
+      failedSections: [],
+      skippedSections: [],
+      coverage: { total: 5, completed: 5, skipped: 0, failed: [] },
+    });
+    const { useAIAnalysisStore } = await loadStore();
+
+    useAIAnalysisStore.getState().startDigest({
+      bookDoc,
+      bookHash: 'book-hash',
+      bookTitle: 'Test Book',
+      settings,
+      upToSection: 4,
+    });
+
+    await vi.waitFor(() => {
+      expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.status).toBe('complete');
+    });
+    expect(runDigestPipelineMock.mock.calls[0]![0]).toEqual(
+      expect.objectContaining({ upToSection: 4 }),
+    );
+    expect(useAIAnalysisStore.getState().digestRuns['book-hash']?.upToSection).toBe(4);
+  });
+
+  test('loads the read-so-far digest for the current position', async () => {
+    aiStoreMock.getDigests.mockResolvedValue([
+      {
+        kind: 'book',
+        id: 'book-hash:book',
+        bookHash: 'book-hash',
+        bookTitle: 'Test Book',
+        logline: 'The whole book.',
+        themes: [],
+        characterArcs: [],
+        structure: [],
+        threads: [],
+        volumeIds: [],
+        model: 'm',
+        createdAt: 1,
+        updatedAt: 2,
+      },
+      {
+        kind: 'book',
+        id: 'book-hash:book:upto:4',
+        bookHash: 'book-hash',
+        bookTitle: 'Test Book',
+        logline: 'What happened so far.',
+        themes: [],
+        characterArcs: [],
+        structure: [],
+        threads: [],
+        volumeIds: [],
+        sectionLimit: 4,
+        model: 'm',
+        createdAt: 1,
+        updatedAt: 2,
+      },
+    ]);
+    const { useAIAnalysisStore } = await loadStore();
+
+    await useAIAnalysisStore.getState().loadDigests('book-hash', 4);
+
+    const run = useAIAnalysisStore.getState().digestRuns['book-hash'];
+    expect(run?.book?.logline).toBe('What happened so far.');
+    expect(run?.upToSection).toBe(4);
+  });
+
   test('loads a stored digest for the book', async () => {
     aiStoreMock.getDigests.mockResolvedValue([
       {

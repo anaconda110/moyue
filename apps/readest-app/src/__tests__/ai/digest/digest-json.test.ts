@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 
 import {
   DigestParseError,
+  bookDigestId,
   extractJsonObject,
   hashContent,
   isChapterDigestDone,
@@ -137,6 +138,13 @@ describe('hashContent', () => {
 
   test('changes when the text changes', () => {
     expect(hashContent('chapter one')).not.toBe(hashContent('chapter two'));
+  });
+});
+
+describe('bookDigestId', () => {
+  test('separates the whole-book and read-so-far records', () => {
+    expect(bookDigestId('b')).toBe('b:book');
+    expect(bookDigestId('b', 4)).toBe('b:book:upto:4');
   });
 });
 

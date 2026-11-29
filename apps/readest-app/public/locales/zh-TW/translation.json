@@ -3058,5 +3058,12 @@
   "content policy": "內容策略",
   "empty response": "空回應",
   "unparseable": "無法解析",
-  "request failed": "請求失敗"
+  "request failed": "請求失敗",
+  "Read so far": "讀到此處",
+  "Summarize the chapters you have read so far.": "總結你已讀到的章節。",
+  "Summarize the whole book?": "總結整本書？",
+  "This summarizes the whole book, including chapters you have not read yet.": "這會總結整本書，包括你尚未讀到的章節。",
+  "About {{count}} model calls": "約 {{count}} 次模型呼叫",
+  "Continue": "繼續",
+  "Quotes": "原文摘錄"
 }

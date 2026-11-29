@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -17,6 +17,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/hooks/useTranslation';
 import type { BookDoc } from '@/libs/document';
+import { estimateDigestRun } from '@/services/ai/digest/estimate';
 import type {
   BookDigest,
   ChapterDigest,
@@ -31,10 +32,15 @@ interface AnalysisDigestProps {
   bookKey: string;
   bookHash: string;
   bookDoc: BookDoc | null;
+  /** The section the reader is on; bounds a read-so-far digest. */
+  sectionIndex: number;
+  spoilerProtection: boolean;
   aiEnabled: boolean;
   canGenerate: boolean;
-  onGenerate: () => void;
+  onGenerate: (upToSection?: number) => void;
 }
+
+type DigestScope = 'read-so-far' | 'full';
 
 type Translate = ReturnType<typeof useTranslation>;
 
@@ -72,6 +78,8 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
   bookKey,
   bookHash,
   bookDoc,
+  sectionIndex,
+  spoilerProtection,
   aiEnabled,
   canGenerate,
   onGenerate,
@@ -81,18 +89,81 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
   const run = useAIAnalysisStore((s) => s.digestRuns[bookHash]);
   const loadDigests = useAIAnalysisStore((s) => s.loadDigests);
 
+  const [scope, setScope] = useState<DigestScope>(() =>
+    spoilerProtection ? 'read-so-far' : 'full',
+  );
+  const [confirmFull, setConfirmFull] = useState(false);
+  const upToSection = scope === 'read-so-far' ? sectionIndex : undefined;
+
   useEffect(() => {
-    if (bookHash) void loadDigests(bookHash);
-  }, [bookHash, loadDigests]);
+    if (!bookHash) return;
+    if (upToSection === undefined) void loadDigests(bookHash);
+    else void loadDigests(bookHash, upToSection);
+  }, [bookHash, upToSection, loadDigests]);
+
+  const estimate = useMemo(
+    () => (bookDoc ? estimateDigestRun(bookDoc, upToSection) : null),
+    [bookDoc, upToSection],
+  );
 
   const jumpToSection = useCallback(
-    (sectionIndex: number) => {
-      const cfi = bookDoc?.sections?.[sectionIndex]?.cfi;
+    (targetSection: number) => {
+      const cfi = bookDoc?.sections?.[targetSection]?.cfi;
       if (!cfi) return;
       getView(bookKey)?.goTo(cfi, { focus: true });
     },
     [bookDoc, bookKey, getView],
   );
+
+  // Quotes are verbatim, so a section-scoped search finds the exact passage.
+  // Events are model-written and may not exist word for word; they keep
+  // jumping to the chapter start.
+  const jumpToQuote = useCallback(
+    async (targetSection: number, quote: string) => {
+      const view = getView(bookKey);
+      if (!view) return;
+      const query = quote.trim().slice(0, 120);
+      if (query) {
+        try {
+          for await (const item of view.search({
+            scope: 'section',
+            index: targetSection,
+            mode: 'contains',
+            matchCase: false,
+            matchDiacritics: false,
+            query,
+          })) {
+            if (typeof item === 'string') continue;
+            const cfi = item.subitems[0]?.cfi;
+            if (cfi) {
+              view.goTo(cfi, { focus: true });
+              return;
+            }
+          }
+        } catch {
+          // Fall through to the chapter start.
+        }
+      }
+      jumpToSection(targetSection);
+    },
+    [getView, bookKey, jumpToSection],
+  );
+
+  const handleGenerate = useCallback(() => {
+    // A whole-book run from a partial position can reveal later chapters;
+    // ask once, with the cost estimate, before spending the calls. Users who
+    // turned spoiler protection off have already opted out of that warning.
+    if (scope === 'full' && spoilerProtection && !run?.book) {
+      setConfirmFull(true);
+      return;
+    }
+    onGenerate(upToSection);
+  }, [onGenerate, run?.book, scope, spoilerProtection, upToSection]);
+
+  const switchScope = useCallback((next: DigestScope) => {
+    setConfirmFull(false);
+    setScope(next);
+  }, []);
 
   if (!aiEnabled) {
     return (
@@ -104,35 +175,126 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
     );
   }
 
-  if (run?.status === 'running') return <DigestProgress run={run} />;
-  if (run?.status === 'error') {
-    return (
+  const runningRun = run?.status === 'running' ? run : undefined;
+  const running = runningRun !== undefined;
+  const scopeToggle = (
+    <div
+      className='bg-base-200/60 flex shrink-0 gap-0.5 rounded-lg p-0.5'
+      role='group'
+      aria-label={_('Analysis scope')}
+    >
+      <button
+        type='button'
+        aria-pressed={scope === 'read-so-far'}
+        disabled={running}
+        onClick={() => switchScope('read-so-far')}
+        className={
+          scope === 'read-so-far'
+            ? 'bg-base-100 text-base-content min-h-7 flex-1 rounded-md px-2 text-xs font-medium shadow-xs'
+            : 'text-base-content/60 hover:text-base-content min-h-7 flex-1 rounded-md px-2 text-xs transition-colors'
+        }
+      >
+        {_('Read so far')}
+      </button>
+      <button
+        type='button'
+        aria-pressed={scope === 'full'}
+        disabled={running}
+        onClick={() => switchScope('full')}
+        className={
+          scope === 'full'
+            ? 'bg-base-100 text-base-content min-h-7 flex-1 rounded-md px-2 text-xs font-medium shadow-xs'
+            : 'text-base-content/60 hover:text-base-content min-h-7 flex-1 rounded-md px-2 text-xs transition-colors'
+        }
+      >
+        {_('Whole book')}
+      </button>
+    </div>
+  );
+
+  let body: React.ReactNode;
+  if (confirmFull) {
+    body = (
+      <div className='border-warning/40 bg-warning/10 rounded-lg border px-3 py-3 text-xs leading-5'>
+        <p className='text-base-content font-medium'>{_('Summarize the whole book?')}</p>
+        <p className='text-base-content/65 mt-1'>
+          {_('This summarizes the whole book, including chapters you have not read yet.')}
+        </p>
+        {estimate && estimate.totalCalls > 0 && (
+          <p className='text-base-content/50 mt-1'>
+            {_('About {{count}} model calls', { count: estimate.totalCalls })}
+          </p>
+        )}
+        <div className='mt-2 flex items-center gap-2'>
+          <Button
+            size='sm'
+            className='h-8 text-xs'
+            onClick={() => {
+              setConfirmFull(false);
+              onGenerate(undefined);
+            }}
+          >
+            {_('Continue')}
+          </Button>
+          <Button
+            size='sm'
+            variant='ghost'
+            className='h-8 text-xs'
+            onClick={() => setConfirmFull(false)}
+          >
+            {_('Cancel')}
+          </Button>
+        </div>
+      </div>
+    );
+  } else if (runningRun) {
+    body = <DigestProgress run={runningRun} />;
+  } else if (run?.status === 'error') {
+    body = (
       <DigestFailure
         title={_('Digest failed')}
         message={run.error || _('Unknown error')}
-        onRetry={onGenerate}
+        onRetry={handleGenerate}
         canRetry={canGenerate}
       />
     );
-  }
-  if (run?.status === 'cancelled') {
-    return (
+  } else if (run?.status === 'cancelled') {
+    body = (
       <div className='flex flex-col gap-3'>
         <DigestFailure
           title={_('Digest cancelled')}
           message={_('The digest was cancelled. Completed chapters are kept.')}
-          onRetry={onGenerate}
+          onRetry={handleGenerate}
           canRetry={canGenerate}
         />
         {run.chapters.length > 0 && (
-          <DigestCollections run={run} onJumpToSection={jumpToSection} showVolumes={false} />
+          <DigestCollections
+            run={run}
+            onJumpToSection={jumpToSection}
+            onJumpToQuote={jumpToQuote}
+            showVolumes={false}
+          />
         )}
       </div>
     );
-  }
-  if (run?.status === 'complete' && run.book) {
-    return (
+  } else if (run?.status === 'complete' && run.book) {
+    body = (
       <div className='flex flex-col gap-4'>
+        <div className='flex items-center justify-between gap-2'>
+          <span className='text-base-content/45 text-[11px]'>
+            {run.upToSection !== undefined ? _('Read so far') : _('Whole book')}
+          </span>
+          <Button
+            size='sm'
+            variant='outline'
+            className='h-8 px-2.5 text-xs'
+            onClick={handleGenerate}
+            disabled={!canGenerate}
+          >
+            <RotateCwIcon className='size-3.5' />
+            {_('Regenerate')}
+          </Button>
+        </div>
         {run.coverage ? (
           <CoverageBanner coverage={run.coverage} />
         ) : (
@@ -147,33 +309,52 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
             {bookDigestMarkdown(run.book, _)}
           </ReactMarkdown>
         </div>
-        <DigestCollections run={run} onJumpToSection={jumpToSection} showVolumes />
+        <DigestCollections
+          run={run}
+          onJumpToSection={jumpToSection}
+          onJumpToQuote={jumpToQuote}
+          showVolumes
+        />
+      </div>
+    );
+  } else {
+    body = (
+      <div className='flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center'>
+        <div className='bg-primary/10 rounded-full p-3'>
+          <LayersIcon className='text-primary size-6' />
+        </div>
+        <div>
+          <h3 className='text-base-content mb-1 text-sm font-medium'>{_('No digest yet')}</h3>
+          <p className='text-base-content/50 text-xs'>
+            {scope === 'read-so-far'
+              ? _('Summarize the chapters you have read so far.')
+              : _(
+                  'Generate a layered summary of the whole book: chapter summaries, volume summaries, then one overview.',
+                )}
+          </p>
+          {estimate && estimate.totalCalls > 0 && (
+            <p className='text-base-content/40 mt-1 text-[11px]'>
+              {_('About {{count}} model calls', { count: estimate.totalCalls })}
+            </p>
+          )}
+          {run && run.chapters.length > 0 && (
+            <p className='text-base-content/40 mt-1 text-[11px]'>
+              {_('{{count}} chapters already summarized.', { count: run.chapters.length })}
+            </p>
+          )}
+        </div>
+        <Button size='sm' className='h-8 text-xs' onClick={handleGenerate} disabled={!canGenerate}>
+          <PlayIcon className='size-3.5' />
+          {_('Generate digest')}
+        </Button>
       </div>
     );
   }
 
   return (
-    <div className='flex h-full flex-col items-center justify-center gap-3 px-4 text-center'>
-      <div className='bg-primary/10 rounded-full p-3'>
-        <LayersIcon className='text-primary size-6' />
-      </div>
-      <div>
-        <h3 className='text-base-content mb-1 text-sm font-medium'>{_('No digest yet')}</h3>
-        <p className='text-base-content/50 text-xs'>
-          {_(
-            'Generate a layered summary of the whole book: chapter summaries, volume summaries, then one overview.',
-          )}
-        </p>
-        {run && run.chapters.length > 0 && (
-          <p className='text-base-content/40 mt-1 text-[11px]'>
-            {_('{{count}} chapters already summarized.', { count: run.chapters.length })}
-          </p>
-        )}
-      </div>
-      <Button size='sm' className='h-8 text-xs' onClick={onGenerate} disabled={!canGenerate}>
-        <PlayIcon className='size-3.5' />
-        {_('Generate digest')}
-      </Button>
+    <div className='flex min-h-full flex-col gap-3'>
+      {scopeToggle}
+      {body}
     </div>
   );
 };
@@ -258,7 +439,7 @@ function DigestProgress({ run }: { run: DigestRunState }) {
   const percent = run.total > 0 ? Math.round((run.done / run.total) * 100) : 0;
 
   return (
-    <div className='flex h-full flex-col items-center justify-center gap-3 px-5 text-center'>
+    <div className='flex flex-1 flex-col items-center justify-center gap-3 px-5 text-center'>
       <Loader2Icon className='text-primary size-7 animate-spin' />
       <div className='max-w-full'>
         <h3 className='text-base-content text-sm font-medium'>{phaseLabel}</h3>
@@ -323,10 +504,12 @@ function DigestFailure({
 function DigestCollections({
   run,
   onJumpToSection,
+  onJumpToQuote,
   showVolumes,
 }: {
   run: DigestRunState;
   onJumpToSection: (sectionIndex: number) => void;
+  onJumpToQuote: (sectionIndex: number, quote: string) => void;
   showVolumes: boolean;
 }) {
   const _ = useTranslation();
@@ -347,7 +530,12 @@ function DigestCollections({
           <h3 className='text-base-content mb-1.5 text-xs font-semibold'>{_('Chapters')}</h3>
           <div className='flex flex-col gap-1.5'>
             {run.chapters.map((chapter) => (
-              <ChapterEntry key={chapter.id} chapter={chapter} onJumpToSection={onJumpToSection} />
+              <ChapterEntry
+                key={chapter.id}
+                chapter={chapter}
+                onJumpToSection={onJumpToSection}
+                onJumpToQuote={onJumpToQuote}
+              />
             ))}
           </div>
         </section>
@@ -391,9 +579,11 @@ function VolumeEntry({ volume }: { volume: VolumeDigest }) {
 function ChapterEntry({
   chapter,
   onJumpToSection,
+  onJumpToQuote,
 }: {
   chapter: ChapterDigest;
   onJumpToSection: (sectionIndex: number) => void;
+  onJumpToQuote: (sectionIndex: number, quote: string) => void;
 }) {
   const _ = useTranslation();
   const failed = chapter.status === 'failed';
@@ -415,6 +605,24 @@ function ChapterEntry({
         ) : (
           <>
             <p>{chapter.summary}</p>
+            {chapter.quotes.length > 0 && (
+              <div className='space-y-1'>
+                <p className='text-base-content/50 text-[11px] font-medium'>{_('Quotes')}</p>
+                <ul className='space-y-1'>
+                  {chapter.quotes.map((quote, index) => (
+                    <li key={`quote-${index}`}>
+                      <button
+                        type='button'
+                        onClick={() => onJumpToQuote(chapter.sectionIndex, quote)}
+                        className='text-base-content/70 hover:text-base-content text-left italic'
+                      >
+                        “{quote}”
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {chapter.events.length > 0 && (
               <div className='flex flex-wrap gap-1'>
                 {chapter.events.map((event, index) => (

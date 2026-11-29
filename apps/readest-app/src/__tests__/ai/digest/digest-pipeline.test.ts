@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { BookDoc } from '@/libs/document';
 import { DEFAULT_AI_SETTINGS } from '@/services/ai/constants';
+import { estimateDigestRun } from '@/services/ai/digest/estimate';
 import {
   runDigestPipeline,
   type DigestPipelineOptions,
@@ -384,6 +385,56 @@ describe('runDigestPipeline', () => {
     expect(store.records.get('bookhash:book')).toEqual(
       expect.objectContaining({ coverage: result.coverage }),
     );
+  });
+
+  test('limits the run to the chapters the reader has reached', async () => {
+    const store = new FakeDigestStore();
+
+    const result = await run({ store, upToSection: 1 });
+
+    expect(result.chapters.map((chapter) => chapter.sectionIndex)).toEqual([0, 1]);
+    expect(result.volumes).toHaveLength(1);
+    expect(result.volumes[0]).toEqual(expect.objectContaining({ from: 0, to: 1 }));
+    expect(result.book.id).toBe('bookhash:book:upto:1');
+    expect(result.book.sectionLimit).toBe(1);
+    expect(result.coverage.total).toBe(2);
+    // 2 chapters + 1 volume + 1 book; the full-book record is untouched.
+    expect(generateTextMock).toHaveBeenCalledTimes(4);
+    expect(store.records.has('bookhash:book')).toBe(false);
+  });
+
+  test('tells the model a read-so-far digest stops at the current chapter', async () => {
+    await run({ bookDoc: makeBook(['a', 'b', 'c']), upToSection: 1 });
+
+    const bookPrompt = prompts().find((prompt) => prompt.includes('Write the whole-book digest'))!;
+    expect(bookPrompt).toContain('chapters 1–2');
+    expect(bookPrompt).toContain('Do not speculate');
+  });
+
+  test('estimates the model calls before a run starts', () => {
+    expect(estimateDigestRun(makeBook(['a', 'b', 'c']), 1)).toEqual({
+      chapters: 2,
+      volumeCalls: 1,
+      totalCalls: 4,
+      approxTokens: 1,
+    });
+    expect(estimateDigestRun(makeBook(['a', 'b', 'c']))).toEqual({
+      chapters: 3,
+      volumeCalls: 1,
+      totalCalls: 5,
+      approxTokens: 1,
+    });
+  });
+
+  test('reuses a stored read-so-far digest on a second run', async () => {
+    const store = new FakeDigestStore();
+    await run({ store, upToSection: 1 });
+    generateTextMock.mockClear();
+
+    const second = await run({ store, upToSection: 1 });
+
+    expect(generateTextMock).not.toHaveBeenCalled();
+    expect(second.book.id).toBe('bookhash:book:upto:1');
   });
 
   test('counts cached chapters as covered on a second run', async () => {
