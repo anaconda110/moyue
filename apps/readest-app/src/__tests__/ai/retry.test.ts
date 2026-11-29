@@ -46,6 +46,23 @@ describe('withRetry', () => {
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
+  test('jitters the retry delay so clients do not retry in lockstep', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    const setTimeoutSpy = vi.spyOn(global, 'setTimeout');
+
+    const low = vi.fn().mockRejectedValueOnce(new Error('fail')).mockResolvedValue('ok');
+    await withRetry(low, { maxRetries: 1, baseDelayMs: 10, maxDelayMs: 100 });
+    expect(setTimeoutSpy.mock.calls.some(([, ms]) => ms === 8)).toBe(true);
+
+    random.mockReturnValue(0.999);
+    const high = vi.fn().mockRejectedValueOnce(new Error('fail')).mockResolvedValue('ok');
+    await withRetry(high, { maxRetries: 1, baseDelayMs: 10, maxDelayMs: 100 });
+    expect(setTimeoutSpy.mock.calls.some(([, ms]) => ms === 12)).toBe(true);
+
+    setTimeoutSpy.mockRestore();
+    random.mockRestore();
+  });
+
   test('should call onRetry callback', async () => {
     const onRetry = vi.fn();
     const fn = vi.fn().mockRejectedValueOnce(new Error('fail')).mockResolvedValue('success');

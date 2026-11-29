@@ -32,7 +32,10 @@ export async function withRetry<T>(
       if (opts.shouldRetry?.(lastError) === false) throw lastError;
 
       if (attempt < opts.maxRetries) {
-        const delay = Math.min(opts.baseDelayMs * Math.pow(2, attempt), opts.maxDelayMs);
+        const base = Math.min(opts.baseDelayMs * Math.pow(2, attempt), opts.maxDelayMs);
+        // Jitter so a burst of requests that hit the same rate limit does not
+        // retry in lockstep and hit it again together.
+        const delay = Math.round(base * (0.8 + Math.random() * 0.4));
         opts.onRetry?.(attempt + 1, lastError);
         await new Promise((r) => setTimeout(r, delay));
       }
