@@ -1261,6 +1261,16 @@
         "Initial release with full functionality for ePub rendering.",
         "Support multi-book reading with Parallel Read."
       ]
+    },
+    "0.12.27": {
+      "date": "2026-11-29",
+      "notes": [
+        "AI Digest: read-so-far summaries stop at your current chapter, with a spoiler warning and an estimated call count before a whole-book run",
+        "AI Digest: choose a Standard, Brief or Study guide style; click a quote or character to jump to its passage; copy the digest as Markdown",
+        "AI: ask about a chapter, a digest or an analysis from where you are reading, or from the selection toolbar, and the question opens in the AI chat",
+        "AI: unchanged chapters, volumes and the book digest are reused across runs, including after a cancel; switching models or styles regenerates only what changed",
+        "AI: quotes are checked against the chapter text, analysis requests time out instead of hanging, and retries back off with jitter"
+      ]
     }
   }
 }
