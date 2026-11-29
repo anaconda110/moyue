@@ -1,5 +1,5 @@
 import type { AISettings } from '../types';
-import { requestDigestJson } from './generate';
+import { DIGEST_MAX_OUTPUT_TOKENS, requestDigestJson } from './generate';
 import {
   parseVolumeDigestPayload,
   volumeDigestId,
@@ -68,7 +68,7 @@ export async function generateVolumeDigest(req: VolumeDigestRequest): Promise<Vo
     settings: req.settings,
     prompt: buildVolumePrompt(req),
     signal: req.signal,
-    maxOutputTokens: 1600,
+    maxOutputTokens: DIGEST_MAX_OUTPUT_TOKENS,
     parse: parseVolumeDigestPayload,
   });
 

@@ -29,3 +29,30 @@ export const getAIFetch = (): typeof fetch => {
   }
   return window.fetch.bind(window);
 };
+
+/**
+ * Wrap a fetch so every `/chat/completions` JSON body asks the model for a
+ * bare JSON object with reasoning turned off.
+ *
+ * `@ai-sdk/openai-compatible` only forwards a fixed set of provider options
+ * (`user`, `reasoningEffort`, `textVerbosity`, `strictJsonSchema`); unknown
+ * keys are stripped before the request is built, so fields like `thinking`
+ * and `response_format` have to be injected at the transport.
+ *
+ * Only providers that opt in use this wrapper — digest calls go through it,
+ * ordinary chat does not.
+ */
+export const withForcedJsonBody = (baseFetch: typeof fetch): typeof fetch => {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (typeof init?.body !== 'string') return baseFetch(input, init);
+    let body: Record<string, unknown>;
+    try {
+      body = JSON.parse(init.body) as Record<string, unknown>;
+    } catch {
+      return baseFetch(input, init);
+    }
+    body['thinking'] = { type: 'disabled' };
+    body['response_format'] = { type: 'json_object' };
+    return baseFetch(input, { ...init, body: JSON.stringify(body) });
+  }) as typeof fetch;
+};

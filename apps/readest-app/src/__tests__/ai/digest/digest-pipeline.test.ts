@@ -271,6 +271,17 @@ describe('runDigestPipeline', () => {
     expect(chapterCalls()).toHaveLength(1);
     expect(result.chapters[0]?.status).toBe('complete');
     expect(result.chapters[0]?.summary).toBe('The hero leaves home.');
+    // Partial summaries get the smaller budget, the chapter merge the full one.
+    const partialBudgets = generateTextMock.mock.calls
+      .map((call) => call[0] as { prompt: string; maxOutputTokens: number })
+      .filter((args) => args.prompt.includes('You are compressing part'))
+      .map((args) => args.maxOutputTokens);
+    expect(partialBudgets.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(partialBudgets)).toEqual(new Set([2048]));
+    const mergeBudget = generateTextMock.mock.calls
+      .map((call) => call[0] as { prompt: string; maxOutputTokens: number })
+      .find((args) => args.prompt.includes('Digest the chapter'))!.maxOutputTokens;
+    expect(mergeBudget).toBe(4096);
     // Every part of the chapter is present in the merge prompt.
     const mergePrompt = chapterCalls()[0]!;
     expect(mergePrompt).toContain('Part 1/');

@@ -3,7 +3,7 @@ import type { LanguageModel, EmbeddingModel } from 'ai';
 import type { AIProvider, AISettings, AIProviderName } from '../types';
 import { aiLogger } from '../logger';
 import { AI_TIMEOUTS } from '../utils/retry';
-import { getAIFetch } from '../utils/httpFetch';
+import { getAIFetch, withForcedJsonBody } from '../utils/httpFetch';
 
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 const DEFAULT_MODEL = 'openai/gpt-4o-mini';
@@ -30,6 +30,7 @@ export class OpenRouterProvider implements AIProvider {
 
   private settings: AISettings;
   private client: ReturnType<typeof createOpenAICompatible>;
+  private structuredClient: ReturnType<typeof createOpenAICompatible> | null = null;
   private baseUrl: string;
   private apiKey: string;
   private httpFetch: typeof fetch;
@@ -42,7 +43,12 @@ export class OpenRouterProvider implements AIProvider {
     this.apiKey = settings.openrouterApiKey;
     this.baseUrl = (settings.openrouterBaseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
     this.httpFetch = getAIFetch();
-    this.client = createOpenAICompatible({
+    this.client = this.createClient(this.httpFetch);
+    aiLogger.provider.init('openrouter', settings.openrouterModel || DEFAULT_MODEL);
+  }
+
+  private createClient(fetchImpl: typeof fetch): ReturnType<typeof createOpenAICompatible> {
+    return createOpenAICompatible({
       name: 'openrouter',
       baseURL: this.baseUrl,
       apiKey: this.apiKey,
@@ -55,14 +61,26 @@ export class OpenRouterProvider implements AIProvider {
       // Route chat completions / embeddings through our environment-aware
       // fetch so streaming responses bypass the renderer's CORS sandbox
       // when running inside Tauri.
-      fetch: this.httpFetch,
+      fetch: fetchImpl,
     });
-    aiLogger.provider.init('openrouter', settings.openrouterModel || DEFAULT_MODEL);
   }
 
   getModel(): LanguageModel {
     const modelId = this.settings.openrouterModel || DEFAULT_MODEL;
     return this.client.chatModel(modelId);
+  }
+
+  /**
+   * Model for structured digest calls: the same chat model, but every request
+   * also asks for `response_format: json_object` with `thinking` disabled.
+   * The AI SDK strips unknown provider options, so the fields are injected in
+   * the transport instead (see {@link withForcedJsonBody}). Ordinary chat
+   * keeps using {@link getModel} and is unaffected.
+   */
+  getStructuredModel(): LanguageModel {
+    const modelId = this.settings.openrouterModel || DEFAULT_MODEL;
+    this.structuredClient ??= this.createClient(withForcedJsonBody(this.httpFetch));
+    return this.structuredClient.chatModel(modelId);
   }
 
   getEmbeddingModel(): EmbeddingModel {

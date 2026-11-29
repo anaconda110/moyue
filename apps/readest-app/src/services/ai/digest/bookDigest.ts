@@ -1,5 +1,5 @@
 import type { AISettings } from '../types';
-import { requestDigestJson } from './generate';
+import { DIGEST_MAX_OUTPUT_TOKENS, requestDigestJson } from './generate';
 import { bookDigestId, parseBookDigestPayload, type BookDigest, type VolumeDigest } from './types';
 
 export interface BookDigestRequest {
@@ -55,7 +55,7 @@ export async function generateBookDigest(req: BookDigestRequest): Promise<BookDi
     settings: req.settings,
     prompt: buildBookPrompt(req),
     signal: req.signal,
-    maxOutputTokens: 2000,
+    maxOutputTokens: DIGEST_MAX_OUTPUT_TOKENS,
     parse: parseBookDigestPayload,
   });
 
