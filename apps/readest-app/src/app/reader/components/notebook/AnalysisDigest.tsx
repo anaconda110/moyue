@@ -7,6 +7,8 @@ import {
   AlertTriangleIcon,
   BookOpenIcon,
   CheckCircle2Icon,
+  CheckIcon,
+  CopyIcon,
   LayersIcon,
   Loader2Icon,
   PlayIcon,
@@ -27,6 +29,7 @@ import type {
 } from '@/services/ai/digest/types';
 import { useAIAnalysisStore, type DigestRunState } from '@/store/aiAnalysisStore';
 import { useReaderStore } from '@/store/readerStore';
+import { writeTextToClipboard } from '@/utils/clipboard';
 
 interface AnalysisDigestProps {
   bookKey: string;
@@ -70,6 +73,62 @@ export function bookDigestMarkdown(book: BookDigest, _: Translate): string {
   return sections.join('\n\n');
 }
 
+/** The whole digest as Markdown: book overview, then volumes and chapters. */
+export function digestMarkdown(run: DigestRunState, _: Translate): string {
+  const parts: string[] = [];
+  if (run.book) parts.push(bookDigestMarkdown(run.book, _));
+
+  if (run.volumes.length > 0) {
+    const volumes = run.volumes.map((volume) => {
+      const lines = [
+        `### ${_('Chapters {{from}}–{{to}}', { from: volume.from + 1, to: volume.to + 1 })}`,
+        volume.summary,
+      ];
+      if (volume.arcs.length > 0) lines.push(`${_('Arcs')}: ${volume.arcs.join('; ')}`);
+      if (volume.characters.length > 0) {
+        lines.push(
+          `${_('Characters')}: ${volume.characters
+            .map((character) => character.name + (character.change ? ` — ${character.change}` : ''))
+            .join('; ')}`,
+        );
+      }
+      if (volume.threads.length > 0) {
+        lines.push(`${_('Open threads')}: ${volume.threads.join('; ')}`);
+      }
+      return lines.join('\n\n');
+    });
+    parts.push(`## ${_('Volumes')}\n\n${volumes.join('\n\n')}`);
+  }
+
+  if (run.chapters.length > 0) {
+    const chapters = run.chapters.map((chapter) => {
+      const lines = [`### [${chapter.sectionIndex + 1}] ${chapter.chapterTitle}`];
+      if (chapter.status === 'failed') {
+        lines.push(chapter.error || _('Unknown error'));
+        return lines.join('\n\n');
+      }
+      lines.push(chapter.summary);
+      if (chapter.characters.length > 0) {
+        lines.push(
+          `${_('Characters')}: ${chapter.characters
+            .map((character) => character.name + (character.change ? ` — ${character.change}` : ''))
+            .join('; ')}`,
+        );
+      }
+      if (chapter.events.length > 0) {
+        lines.push(`${_('Events')}: ${chapter.events.map((event) => event.text).join('; ')}`);
+      }
+      if (chapter.quotes.length > 0) {
+        lines.push(chapter.quotes.map((quote) => `> ${quote}`).join('\n'));
+      }
+      return lines.join('\n\n');
+    });
+    parts.push(`## ${_('Chapters')}\n\n${chapters.join('\n\n')}`);
+  }
+
+  return parts.join('\n\n');
+}
+
 /**
  * Whole-book digest panel: generates the layered chapter → volume → book
  * summary through the analysis store and renders whatever is stored.
@@ -93,6 +152,7 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
     spoilerProtection ? 'read-so-far' : 'full',
   );
   const [confirmFull, setConfirmFull] = useState(false);
+  const [copied, setCopied] = useState(false);
   const upToSection = scope === 'read-so-far' ? sectionIndex : undefined;
 
   useEffect(() => {
@@ -164,6 +224,14 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
     setConfirmFull(false);
     setScope(next);
   }, []);
+
+  const handleCopy = useCallback(async () => {
+    if (!run?.book) return;
+    const ok = await writeTextToClipboard(digestMarkdown(run, _));
+    if (!ok) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }, [_, run]);
 
   if (!aiEnabled) {
     return (
@@ -284,16 +352,27 @@ export const AnalysisDigest: React.FC<AnalysisDigestProps> = ({
           <span className='text-base-content/45 text-[11px]'>
             {run.upToSection !== undefined ? _('Read so far') : _('Whole book')}
           </span>
-          <Button
-            size='sm'
-            variant='outline'
-            className='h-8 px-2.5 text-xs'
-            onClick={handleGenerate}
-            disabled={!canGenerate}
-          >
-            <RotateCwIcon className='size-3.5' />
-            {_('Regenerate')}
-          </Button>
+          <div className='flex items-center gap-1'>
+            <Button
+              size='sm'
+              variant='outline'
+              className='h-8 px-2.5 text-xs'
+              onClick={() => void handleCopy()}
+            >
+              {copied ? <CheckIcon className='size-3.5' /> : <CopyIcon className='size-3.5' />}
+              {copied ? _('Copied') : _('Copy')}
+            </Button>
+            <Button
+              size='sm'
+              variant='outline'
+              className='h-8 px-2.5 text-xs'
+              onClick={handleGenerate}
+              disabled={!canGenerate}
+            >
+              <RotateCwIcon className='size-3.5' />
+              {_('Regenerate')}
+            </Button>
+          </div>
         </div>
         {run.coverage ? (
           <CoverageBanner coverage={run.coverage} />

@@ -12,6 +12,11 @@ const h = vi.hoisted(() => ({
   loadDigests: vi.fn(async () => {}),
   goTo: vi.fn(),
   search: vi.fn(),
+  clipboard: vi.fn(),
+}));
+
+vi.mock('@/utils/clipboard', () => ({
+  writeTextToClipboard: h.clipboard,
 }));
 
 vi.mock('@/store/aiAnalysisStore', () => ({
@@ -145,6 +150,8 @@ beforeEach(() => {
   h.digestRuns = {};
   h.loadDigests.mockClear();
   h.goTo.mockClear();
+  h.clipboard.mockReset();
+  h.clipboard.mockResolvedValue(true);
   h.search.mockReset();
   h.search.mockImplementation(async function* () {
     yield {
@@ -333,6 +340,32 @@ describe('AnalysisDigest', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'The bridge burns' }));
     expect(h.goTo).toHaveBeenCalledWith('/body/1', { focus: true });
+  });
+
+  test('copies the whole digest as Markdown', async () => {
+    h.digestRuns = {
+      bookhash: run({
+        status: 'complete',
+        phase: 'book',
+        book,
+        volumes: [volume],
+        chapters: [
+          { ...chapter, quotes: ['We ride at dawn.'], characters: [{ name: 'Mira', change: '' }] },
+        ],
+        coverage: { total: 1, completed: 1, skipped: 0, failed: [] },
+      }),
+    };
+
+    renderDigest();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+
+    await waitFor(() => expect(h.clipboard).toHaveBeenCalledOnce());
+    const markdown = h.clipboard.mock.calls[0]![0] as string;
+    expect(markdown).toContain('A hero rises against the tide.');
+    expect(markdown).toContain('The company leaves the valley.');
+    expect(markdown).toContain('They cross the river under fire.');
+    expect(markdown).toContain('We ride at dawn.');
+    expect(await screen.findByText('Copied')).toBeTruthy();
   });
 
   test('warns when the digest only covers part of the book', () => {

@@ -25,6 +25,7 @@ const h = vi.hoisted(() => ({
   loadDigests: vi.fn(async () => {}),
   startDigest: vi.fn(),
   cancelDigest: vi.fn(),
+  clipboard: vi.fn(),
   progress: {
     pageinfo: { current: 7, total: 20 },
     section: { current: 3, total: 12 },
@@ -94,6 +95,10 @@ vi.mock('@/store/aiAnalysisStore', () => ({
       startDigest: h.startDigest,
       cancelDigest: h.cancelDigest,
     }),
+}));
+
+vi.mock('@/utils/clipboard', () => ({
+  writeTextToClipboard: h.clipboard,
 }));
 
 vi.mock('@/services/ai/analysisService', () => ({
@@ -168,6 +173,8 @@ beforeEach(() => {
   h.loadDigests.mockClear();
   h.startDigest.mockClear();
   h.cancelDigest.mockClear();
+  h.clipboard.mockReset();
+  h.clipboard.mockResolvedValue(true);
 });
 
 afterEach(cleanup);
@@ -327,6 +334,20 @@ describe('AnalysisView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Digest' }));
 
     expect(h.loadDigests).toHaveBeenCalledWith(BOOK_HASH, 3);
+  });
+
+  test('copies a completed report', async () => {
+    h.reports = { [`${BOOK_HASH}:chapter:3`]: report() };
+    renderView();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+
+    await waitFor(() => {
+      expect(h.clipboard).toHaveBeenCalledWith(
+        '## Key events\n\nThe protagonist leaves the village.',
+      );
+    });
+    expect(await screen.findByText('Copied')).toBeTruthy();
   });
 
   test('asks for AI to be enabled when it is off', () => {

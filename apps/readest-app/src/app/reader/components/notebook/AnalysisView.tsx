@@ -6,7 +6,9 @@ import remarkGfm from 'remark-gfm';
 import {
   AlertTriangleIcon,
   BookOpenIcon,
+  CheckIcon,
   Clock3Icon,
+  CopyIcon,
   Loader2Icon,
   PlayIcon,
   RotateCwIcon,
@@ -39,6 +41,7 @@ import { useBookProgress } from '@/store/readerProgressStore';
 import { useReaderStore } from '@/store/readerStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { AppService } from '@/types/system';
+import { writeTextToClipboard } from '@/utils/clipboard';
 import { AnalysisDigest } from './AnalysisDigest';
 
 interface AnalysisViewProps {
@@ -590,6 +593,13 @@ function ReportView({
   onSourceClick: (source: AIAnalysisSource) => void;
 }) {
   const _ = useTranslation();
+  const [copied, setCopied] = useState(false);
+  const handleCopy = useCallback(async () => {
+    const ok = await writeTextToClipboard(report.content);
+    if (!ok) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }, [report.content]);
   return (
     <article className='flex flex-col gap-4' data-analysis-report>
       <div className='text-base-content/45 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]'>
@@ -601,6 +611,15 @@ function ReportView({
         {report.sources.length > 0 && (
           <span>{_('{{count}} sources', { count: report.sources.length })}</span>
         )}
+        <button
+          type='button'
+          onClick={() => void handleCopy()}
+          className='hover:text-base-content inline-flex items-center gap-1'
+          aria-label={_('Copy')}
+        >
+          {copied ? <CheckIcon className='size-3' /> : <CopyIcon className='size-3' />}
+          {copied ? _('Copied') : _('Copy')}
+        </button>
       </div>
 
       {report.coverage && (
