@@ -3048,5 +3048,15 @@
   "volumes": "卷",
   "failed": "失敗",
   "Go to chapter": "跳轉到本章",
-  "Chapters {{from}}–{{to}}": "第 {{from}}–{{to}} 章"
+  "Chapters {{from}}–{{to}}": "第 {{from}}–{{to}} 章",
+  "Covered {{completed}} of {{total}} sections": "已覆蓋 {{completed}}/{{total}} 節",
+  "{{count}} sections blocked by content policy": "{{count}} 節被內容策略攔截",
+  "{{count}} sections returned an empty response": "{{count}} 節回傳空回應",
+  "{{count}} sections could not be parsed": "{{count}} 節無法解析",
+  "{{count}} sections failed to call the model": "{{count}} 節呼叫模型失敗",
+  "{{count}} sections had no extractable text": "{{count}} 節沒有可擷取的文字",
+  "content policy": "內容策略",
+  "empty response": "空回應",
+  "unparseable": "無法解析",
+  "request failed": "請求失敗"
 }

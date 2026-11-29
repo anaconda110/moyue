@@ -95,7 +95,8 @@ const failedChapter: ChapterDigest = {
   chapterTitle: 'Chapter Three',
   status: 'failed',
   summary: '',
-  error: 'The model did not return JSON.',
+  error: 'Inappropriate input/output rejected for security reasons',
+  failureReason: 'content-policy',
 };
 
 function run(overrides: Partial<DigestRunState> = {}): DigestRunState {
@@ -108,6 +109,7 @@ function run(overrides: Partial<DigestRunState> = {}): DigestRunState {
     volumes: [],
     book: null,
     failedSections: [],
+    coverage: null,
     updatedAt: 1,
     ...overrides,
   };
@@ -211,11 +213,57 @@ describe('AnalysisDigest', () => {
     expect(screen.getByText('The company leaves the valley.')).toBeTruthy();
     expect(screen.getByText(/Chapter Two/)).toBeTruthy();
     expect(screen.getByText('They cross the river under fire.')).toBeTruthy();
-    expect(screen.getByText('The model did not return JSON.')).toBeTruthy();
+    expect(
+      screen.getByText('Inappropriate input/output rejected for security reasons'),
+    ).toBeTruthy();
     expect(screen.getByText('1 chapters failed.')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'The bridge burns' }));
     expect(h.goTo).toHaveBeenCalledWith('/body/1', { focus: true });
+  });
+
+  test('warns when the digest only covers part of the book', () => {
+    h.digestRuns = {
+      bookhash: run({
+        status: 'complete',
+        phase: 'book',
+        book,
+        volumes: [volume],
+        chapters: [chapter, failedChapter],
+        failedSections: [2],
+        coverage: {
+          total: 20,
+          completed: 11,
+          skipped: 0,
+          failed: [{ sectionIndex: 2, reason: 'content-policy' }],
+        },
+      }),
+    };
+
+    renderDigest();
+
+    const banner = screen.getByText('Covered 11 of 20 sections').closest('[data-digest-coverage]');
+    expect(banner?.getAttribute('data-digest-coverage')).toBe('partial');
+    expect(screen.getByText('1 sections blocked by content policy')).toBeTruthy();
+    expect(screen.getByText('(content policy)')).toBeTruthy();
+  });
+
+  test('shows a quiet banner when every section is covered', () => {
+    h.digestRuns = {
+      bookhash: run({
+        status: 'complete',
+        phase: 'book',
+        book,
+        volumes: [volume],
+        chapters: [chapter],
+        coverage: { total: 1, completed: 1, skipped: 0, failed: [] },
+      }),
+    };
+
+    renderDigest();
+
+    const banner = screen.getByText('Covered 1 of 1 sections').closest('[data-digest-coverage]');
+    expect(banner?.getAttribute('data-digest-coverage')).toBe('complete');
   });
 
   test('shows a failure with a retry action', () => {
