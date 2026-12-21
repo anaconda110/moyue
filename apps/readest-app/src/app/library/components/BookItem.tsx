@@ -1,6 +1,14 @@
 import clsx from 'clsx';
 import { useState } from 'react';
-import { MdCheckCircle, MdCheckCircleOutline, MdOutlineOfflinePin } from 'react-icons/md';
+import {
+  MdCheckCircle,
+  MdCheckCircleOutline,
+  MdError,
+  MdInfoOutline,
+  MdOutlineOfflinePin,
+  MdPauseCircleOutline,
+  MdSchedule,
+} from 'react-icons/md';
 import {
   LiaCloudUploadAltSolid,
   LiaCloudDownloadAltSolid,
@@ -12,7 +20,9 @@ import { Book } from '@/types/book';
 import { useEnv } from '@/context/EnvContext';
 import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
-import { useTranslation } from '@/hooks/useTranslation';
+import { useTranslation, type TranslationFunc } from '@/hooks/useTranslation';
+import { useLibraryAiStore } from '@/store/libraryAiStore';
+import type { AiBatchJob } from '@/services/ai/libraryAiBatch';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
 import { LibraryCoverFitType, LibraryViewModeType } from '@/types/settings';
@@ -48,6 +58,28 @@ interface BookItemProps {
   pageCount?: number;
 }
 
+/** Short cover-badge description of one book's background AI job. */
+function aiJobLabel(job: AiBatchJob, _: TranslationFunc): string {
+  switch (job.status) {
+    case 'queued':
+      return _('Queued for AI processing');
+    case 'indexing':
+      return _('Indexing for AI');
+    case 'digesting':
+      return _('Generating digest');
+    case 'complete':
+      return _('AI processing complete');
+    case 'failed':
+      return _('AI processing failed');
+    case 'cancelled':
+      return _('AI processing cancelled');
+    case 'interrupted':
+      return _('AI processing was interrupted');
+    case 'skipped':
+      return _('AI processing skipped');
+  }
+}
+
 const BookItem: React.FC<BookItemProps> = ({
   book,
   mode,
@@ -72,6 +104,12 @@ const BookItem: React.FC<BookItemProps> = ({
   const { settings } = useSettingsStore();
   const showSpine = skeuomorphicCovers ?? settings.librarySkeuomorphicCovers;
   const iconSize15 = useResponsiveSize(15);
+  const aiJob = useLibraryAiStore((state) => state.jobs[book.hash]);
+  const aiJobPercent =
+    aiJob && aiJob.total > 0 && (aiJob.status === 'indexing' || aiJob.status === 'digesting')
+      ? Math.max(0, Math.min(100, Math.round((aiJob.done / aiJob.total) * 100)))
+      : null;
+  const aiJobTitle = aiJob ? aiJobLabel(aiJob, _) : '';
 
   // Reset during render, not in an effect: a cached cover reports its size
   // before a mount effect runs, and the effect would then drop it, leaving the
@@ -193,6 +231,29 @@ const BookItem: React.FC<BookItemProps> = ({
           {seriesIndex !== undefined && (
             <span className='eink-bordered bg-base-100/90 text-base-content absolute end-1 top-1 rounded-sm px-1 text-[10px] font-semibold leading-4 shadow-sm'>
               #{seriesIndex}
+            </span>
+          )}
+          {aiJob && (
+            <span
+              title={aiJobTitle}
+              aria-label={aiJobTitle}
+              data-ai-status={aiJob.status}
+              className='eink-bordered bg-base-100/90 text-base-content absolute start-1 top-1 flex items-center gap-0.5 rounded-sm px-1 text-[10px] font-semibold leading-4 shadow-sm'
+            >
+              {aiJob.status === 'indexing' || aiJob.status === 'digesting' ? (
+                <span className='loading loading-spinner loading-xs' />
+              ) : aiJob.status === 'complete' ? (
+                <MdCheckCircle className='text-success' size={12} />
+              ) : aiJob.status === 'failed' ? (
+                <MdError className='text-error' size={12} />
+              ) : aiJob.status === 'cancelled' || aiJob.status === 'interrupted' ? (
+                <MdPauseCircleOutline className='text-warning' size={12} />
+              ) : aiJob.status === 'queued' ? (
+                <MdSchedule className='text-base-content/60' size={12} />
+              ) : (
+                <MdInfoOutline className='text-base-content/60' size={12} />
+              )}
+              {aiJobPercent !== null && <span>{aiJobPercent}%</span>}
             </span>
           )}
           {bookSelected && (
