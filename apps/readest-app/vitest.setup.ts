@@ -25,28 +25,35 @@ function memoryStorage(): Storage {
 }
 
 function installDomStorage(): boolean {
-  if (typeof document === 'undefined') return false;
-  const iframe = document.createElement('iframe');
-  iframe.style.display = 'none';
-  document.documentElement.appendChild(iframe);
-  const win = iframe.contentWindow as (Window & typeof globalThis) | null;
-  if (!win?.localStorage || !win.Storage) return false;
-  Object.defineProperty(globalThis, 'Storage', {
-    value: win.Storage,
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(globalThis, 'localStorage', {
-    value: win.localStorage,
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(globalThis, 'sessionStorage', {
-    value: win.sessionStorage,
-    configurable: true,
-    writable: true,
-  });
-  return true;
+  if (typeof document === 'undefined' || !document.documentElement) return false;
+  // happy-dom disables iframe page loading and throws NotSupportedError as soon
+  // as the iframe is appended; jsdom loads about:blank happily. Either way a
+  // failure here just means "no DOM Storage to borrow", so fall back to memory.
+  try {
+    const iframe = document.createElement('iframe');
+    iframe.style.display = 'none';
+    document.documentElement.appendChild(iframe);
+    const win = iframe.contentWindow as (Window & typeof globalThis) | null;
+    if (!win?.localStorage || !win.Storage) return false;
+    Object.defineProperty(globalThis, 'Storage', {
+      value: win.Storage,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: win.localStorage,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      value: win.sessionStorage,
+      configurable: true,
+      writable: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 if (

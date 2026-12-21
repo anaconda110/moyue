@@ -36,7 +36,11 @@ import {
   useTouchInterceptor,
 } from './useTouchInterceptor';
 import { setFixedLayoutZoom } from './usePagination';
-import { hasReaderOverlay, subscribeReaderOverlays } from '../utils/readerOverlay';
+import {
+  hasReaderOverlay,
+  hasTurnBlockingOverlay,
+  subscribeReaderOverlays,
+} from '../utils/readerOverlay';
 import { eventDispatcher } from '@/utils/event';
 import type { NativeTouchEventType } from '@/types/system';
 
@@ -186,6 +190,12 @@ let pixelCaptureFilterDepth = 0;
 
 const isCapturedSurfaceBlockedByOverlay = () =>
   useSettingsStore.getState().isSettingsDialogOpen || hasReaderOverlay();
+
+// A desktop key or wheel turn captures the page as shown, selection toolbar
+// included, so the reader cell's popups don't drop it to the paginator's
+// slide (#8921). Gestures and warm-ups still wait for them.
+const isDesktopTurnBlockedByOverlay = () =>
+  useSettingsStore.getState().isSettingsDialogOpen || hasTurnBlockingOverlay();
 
 // Transient, non-interactive chrome (for example Toast) must invalidate idle
 // work but must not disable a Slide/Curl gesture while paginator no-swipe is
@@ -386,7 +396,8 @@ export const useCapturedTurn = (bookKey: string, viewRef: React.RefObject<Foliat
     // The foliate view.prev/next return the turn's promise; navigate() awaits
     // it so the overlay only starts animating once the instant jump underneath
     // has landed.
-    type TurnFn = (distance?: number) => Promise<void>;
+    type TurnOptions = { discrete?: boolean };
+    type TurnFn = (distance?: number, options?: TurnOptions) => Promise<void>;
     const originals: { prev: TurnFn; next: TurnFn } = {
       prev: view.prev.bind(view),
       next: view.next.bind(view),
@@ -397,6 +408,11 @@ export const useCapturedTurn = (bookKey: string, viewRef: React.RefObject<Foliat
     let navigationPending = Promise.resolve();
     const nativePaper =
       getInitializedAppService()?.isAndroidApp || getInitializedAppService()?.isIOSApp;
+    // Native paper keeps captured pages as textures, which would show the
+    // toolbar again after it closes, so it keeps the full gate.
+    const isProgrammaticTurnBlockedByOverlay = nativePaper
+      ? isCapturedSurfaceBlockedByOverlay
+      : isDesktopTurnBlockedByOverlay;
     const bufferedPagesEnabled = () =>
       nativePaper &&
       ['curl', 'flip'].includes(getViewSettings(bookKey)?.pageTurnStyle ?? '') &&
@@ -478,8 +494,12 @@ export const useCapturedTurn = (bookKey: string, viewRef: React.RefObject<Foliat
       },
       // A modal can open while the native snapshot promise is in flight. The
       // controller rechecks this gate before mounting or navigating so those
-      // pixels can never be replayed by a later turn.
-      isCaptureAllowed: () => !isCapturedSurfaceBlockedByOverlay(),
+      // pixels can never be replayed by a later turn. A programmatic turn
+      // checks the narrower gate it started under.
+      isCaptureAllowed: () =>
+        programmaticTurnsInFlightRef.current.size > 0
+          ? !isProgrammaticTurnBlockedByOverlay()
+          : !isCapturedSurfaceBlockedByOverlay(),
       isPreviewAllowed: () => {
         const state = useReaderStore.getState().viewStates[bookKey];
         return !state?.ttsEnabled && !state?.autoScrollEnabled;
@@ -898,7 +918,7 @@ export const useCapturedTurn = (bookKey: string, viewRef: React.RefObject<Foliat
     document.addEventListener('visibilitychange', handleVisibilityChange);
     schedulePreparedCapture();
 
-    const capturedTurn = async (forward: boolean, distance?: number) => {
+    const capturedTurn = async (forward: boolean, distance?: number, options?: TurnOptions) => {
       const viewSettings = getViewSettings(bookKey);
       const boundary = forward ? view.renderer.atEnd : view.renderer.atStart;
       const autoScrolling = useReaderStore.getState().viewStates[bookKey]?.autoScrollEnabled;
@@ -909,8 +929,8 @@ export const useCapturedTurn = (bookKey: string, viewRef: React.RefObject<Foliat
       // A zoom preview holds transforms on the page, and its commit would cancel
       // an animated turn.
       const zooming = view.renderer.hasAttribute('pinching');
-      if (!viewSettings || !style || zooming || isCapturedSurfaceBlockedByOverlay()) {
-        return forward ? originals.next(distance) : originals.prev(distance);
+      if (!viewSettings || !style || zooming || isProgrammaticTurnBlockedByOverlay()) {
+        return forward ? originals.next(distance, options) : originals.prev(distance, options);
       }
       const programmaticTurn = Symbol('captured-turn');
       programmaticTurnsInFlightRef.current.add(programmaticTurn);
@@ -1004,8 +1024,9 @@ export const useCapturedTurn = (bookKey: string, viewRef: React.RefObject<Foliat
     // isAutoTurning guard up until the turn settles — discarding it resolves
     // awaiters ~300ms early, and the #873 selection scroll-pin then snaps the
     // still-animating page straight back (nightly Android e2e regression).
-    view.prev = (distance?: number) => capturedTurn(false, distance);
-    view.next = (distance?: number) => capturedTurn(true, distance);
+    view.prev = (distance?: number, options?: TurnOptions) =>
+      capturedTurn(false, distance, options);
+    view.next = (distance?: number, options?: TurnOptions) => capturedTurn(true, distance, options);
 
     return () => {
       cleanedUp = true;

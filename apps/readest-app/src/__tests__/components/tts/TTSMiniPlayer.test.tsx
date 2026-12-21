@@ -209,6 +209,17 @@ describe('TTSMiniPlayer', () => {
     expect(props.onForward).toHaveBeenCalledWith(false);
   });
 
+  test('a PDF moves by page with its large step', () => {
+    viewSettingsOverride = { ttsPlayerStyle: 'minimal' };
+    const props = makeProps({ stepsByPage: true });
+    render(<TTSMiniPlayer {...props} />);
+    expect(screen.queryByLabelText('Next Paragraph')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Previous Page'));
+    expect(props.onBackward).toHaveBeenCalledWith(false);
+    fireEvent.click(screen.getByLabelText('Next Page'));
+    expect(props.onForward).toHaveBeenCalledWith(false);
+  });
+
   test('full style turns its sentence pair into time skips for a paired audiobook', () => {
     const props = makeProps({ audioTransport: true });
     render(<TTSMiniPlayer {...props} />);
@@ -439,6 +450,13 @@ describe('TTSMiniPlayer', () => {
   test('rests above the footer info band once the bar is dismissed', () => {
     render(<TTSMiniPlayer {...makeProps()} />);
     expect(screen.getByRole('status').style.bottom).toBe(`${DEFAULT_BOOK_LAYOUT.marginBottomPx}px`);
+  });
+
+  test('rests at the bottom of a scrolled PDF, which hides the footer info', () => {
+    viewSettingsOverride = { scrolled: true };
+    getBookData.mockReturnValue({ book: { title: 'Manual' }, isFixedLayout: true });
+    render(<TTSMiniPlayer {...makeProps()} />);
+    expect(screen.getByRole('status').style.bottom).toBe('16px');
   });
 
   // The full card fades out with the reader chrome (#5310); it stays mounted so

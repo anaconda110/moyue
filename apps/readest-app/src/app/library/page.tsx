@@ -6,6 +6,7 @@ import clsx from 'clsx';
 import * as React from 'react';
 import { MdChevronRight } from 'react-icons/md';
 import { useState, useRef, useEffect, Suspense, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { ReadonlyURLSearchParams, useSearchParams } from 'next/navigation';
 
 import { Book, BooksGroup, type LibrarySearchConfig } from '@/types/book';
@@ -55,6 +56,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
+import { useLibraryGamepad } from './hooks/useLibraryGamepad';
 import { useLibraryRefresh } from './hooks/useLibraryRefresh';
 import { useTheme } from '@/hooks/useTheme';
 import { useUICSS } from '@/hooks/useUICSS';
@@ -125,7 +127,12 @@ import { useDragDropImport } from './hooks/useDragDropImport';
 import { useTransferManager } from '@/hooks/useTransferQueue';
 import { useAppRouter } from '@/hooks/useAppRouter';
 import { Toast } from '@/components/Toast';
-import { createBookGroups, findGroupById, getBreadcrumbs } from './utils/libraryUtils';
+import {
+  createBookGroups,
+  findGroupById,
+  getBreadcrumbs,
+  getCalibreGroupColumns,
+} from './utils/libraryUtils';
 import Spinner from '@/components/Spinner';
 import LibraryHeader from './components/LibraryHeader';
 import Bookshelf from './components/Bookshelf';
@@ -146,10 +153,14 @@ import useShortcuts from '@/hooks/useShortcuts';
 import { useReplicaPull } from '@/hooks/useReplicaPull';
 import { useCustomFonts } from '@/hooks/useCustomFonts';
 import DropIndicator from '@/components/DropIndicator';
-import SettingsDialog from '@/components/settings/SettingsDialog';
 import ModalPortal from '@/components/ModalPortal';
 import TransferQueuePanel from './components/TransferQueuePanel';
 import AiBatchQueuePanel from './components/AiBatchQueuePanel';
+
+// Loaded when it opens: it brings the AI providers, highlight.js and the Notion export with it.
+const SettingsDialog = dynamic(() => import('@/components/settings/SettingsDialog'), {
+  ssr: false,
+});
 
 /** Skip tiny non-book artifacts during folder auto-scan (matches the manual import dialog default). */
 const AUTO_IMPORT_MIN_SIZE_BYTES = 20 * 1024;
@@ -285,6 +296,8 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   const isTransferQueueOpen = useTransferStore((state) => state.isTransferQueueOpen);
   const isAiBatchPanelOpen = useLibraryAiStore((state) => state.isPanelOpen);
 
+  useLibraryGamepad();
+
   // Library page pulls user replicas (dictionaries, custom fonts,
   // background textures, OPDS catalogs, Audiobookshelf servers, custom
   // translators + prompts, custom TTS services, bundled settings). Deferred 10s; module-scoped
@@ -354,14 +367,13 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   } | null>(null);
   const [currentGroupPath, setCurrentGroupPath] = useState<string | undefined>(undefined);
   const [currentVirtualGroup, setCurrentVirtualGroup] = useState<{
-    groupBy:
-      | typeof LibraryGroupByType.Series
-      | typeof LibraryGroupByType.Author
-      | typeof LibraryGroupByType.Tag
-      | typeof LibraryGroupByType.Subject
-      | typeof LibraryGroupByType.Status;
+    groupBy: Exclude<
+      LibraryGroupByType,
+      typeof LibraryGroupByType.None | typeof LibraryGroupByType.Group
+    >;
     groupName: string;
     localized?: boolean;
+    columnName?: string;
   } | null>(null);
   // Direct (non-queued) download progress, keyed by book hash. Entries are
   // added and removed by useBookTransferActions, its only writer.
@@ -937,14 +949,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     const groupId = searchParams?.get('group') || '';
     const groupBy = getActiveBookshelfGroupBy(settings, searchParams);
 
-    if (
-      groupId &&
-      (groupBy === LibraryGroupByType.Series ||
-        groupBy === LibraryGroupByType.Author ||
-        groupBy === LibraryGroupByType.Tag ||
-        groupBy === LibraryGroupByType.Subject ||
-        groupBy === LibraryGroupByType.Status)
-    ) {
+    if (groupId && groupBy !== LibraryGroupByType.None && groupBy !== LibraryGroupByType.Group) {
       // Find the group to get its name
       const allGroups = createBookGroups(
         libraryBooks.filter((b) => !b.deletedAt),
@@ -957,6 +962,8 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           groupBy,
           groupName: targetGroup.displayName || targetGroup.name,
           localized: targetGroup.localized,
+          columnName: getCalibreGroupColumns(targetGroup.books).find((c) => c.value === groupBy)
+            ?.label,
         });
       } else {
         setCurrentVirtualGroup(null);
@@ -2194,6 +2201,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
               groupBy={currentVirtualGroup.groupBy}
               groupName={currentVirtualGroup.groupName}
               localized={currentVirtualGroup.localized}
+              columnName={currentVirtualGroup.columnName}
             />
           )}
           <BookshelvesDialog />
