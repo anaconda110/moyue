@@ -3209,5 +3209,6 @@
   "Reading analysis": "阅读分析",
   "Reedy agent": "Reedy 智能体",
   "Use the provider model": "跟随提供商模型",
+  "Chat model": "对话模型",
   "Leave empty to use the provider model": "留空则使用提供商模型"
 }
