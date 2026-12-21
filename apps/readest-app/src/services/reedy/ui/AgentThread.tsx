@@ -17,11 +17,13 @@ export function AgentThread({
   messages,
   isRunning,
   onSourceClick,
+  onSaveAnswer,
   emptyState,
 }: {
   messages: ReedyMessage[];
   isRunning: boolean;
   onSourceClick?: (cfi: string) => void;
+  onSaveAnswer?: (text: string) => void;
   emptyState?: React.ReactNode;
 }) {
   const ref = useRef<VListHandle>(null);
@@ -55,7 +57,12 @@ export function AgentThread({
   return (
     <VList ref={ref} className='reedy-agent-thread h-full w-full' onScroll={handleScroll}>
       {messages.map((m) => (
-        <MessageCard key={m.id} message={m} onSourceClick={onSourceClick} />
+        <MessageCard
+          key={m.id}
+          message={m}
+          onSourceClick={onSourceClick}
+          onSaveAnswer={onSaveAnswer}
+        />
       ))}
       {isRunning && messages.length > 0 && (
         <div className='text-base-content/40 mb-4 px-3 text-[11px] italic'>Reedy is thinking…</div>

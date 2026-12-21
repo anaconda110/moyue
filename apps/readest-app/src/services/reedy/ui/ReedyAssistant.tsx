@@ -54,6 +54,8 @@ export interface ReedyAssistantProps {
   userId?: string;
   /** Wired by the notebook to `getView(bookKey)?.goTo(cfi)` on click. */
   onNavigateToCfi?: (cfi: string) => void;
+  /** Wired by the notebook to keep an answer as a note. */
+  onSaveAnswer?: (text: string) => void;
 }
 
 /**
@@ -73,6 +75,7 @@ export function ReedyAssistant({
   readingContext,
   userId = 'local',
   onNavigateToCfi,
+  onSaveAnswer,
 }: ReedyAssistantProps) {
   const models = useMemo(() => createReedyModels(aiSettings), [aiSettings]);
 
@@ -370,6 +373,7 @@ export function ReedyAssistant({
           messages={messages}
           isRunning={isRunning}
           onSourceClick={onNavigateToCfi}
+          onSaveAnswer={onSaveAnswer}
           emptyState={
             <div className='text-base-content/60 px-6 text-center text-sm'>
               Ask anything about this book.

@@ -48,13 +48,14 @@ import { writeTextToClipboard } from '@/utils/clipboard';
 import { AnalysisDigest } from './AnalysisDigest';
 import { AnalysisSearch } from './AnalysisSearch';
 import { jumpToText } from './jumpToPassage';
+import { SeriesBible } from './SeriesBible';
 
 interface AnalysisViewProps {
   bookKey: string;
 }
 
-/** Chapter / whole-book reports, the layered digest, and passage search. */
-type AnalysisScope = AIAnalysisKind | 'digest' | 'search';
+/** Chapter / whole-book reports, the digest, passage search and the series. */
+type AnalysisScope = AIAnalysisKind | 'digest' | 'search' | 'series';
 
 function formatReportTime(timestamp: number): string {
   try {
@@ -257,9 +258,11 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
       ? _('Digest')
       : kind === 'search'
         ? _('Search')
-        : kind === 'chapter'
-          ? chapterTitle || _('This chapter')
-          : _('Whole book');
+        : kind === 'series'
+          ? _('Series')
+          : kind === 'chapter'
+            ? chapterTitle || _('This chapter')
+            : _('Whole book');
   const canGenerate = aiEnabled && !!bookDoc && (kind !== 'book' || (!!backend && indexed));
   const hasResult = kind === 'digest' ? digestRun?.status === 'complete' : !!report;
 
@@ -267,7 +270,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
     <div className='flex h-full min-h-0 flex-col' data-analysis-view>
       <div className='border-base-300/70 shrink-0 border-b px-3 py-2'>
         <div
-          className='bg-base-200/60 grid grid-cols-2 gap-0.5 rounded-lg p-0.5'
+          className='bg-base-200/60 grid grid-cols-3 gap-0.5 rounded-lg p-0.5'
           role='group'
           aria-label={_('Analysis scope')}
         >
@@ -290,6 +293,11 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
             selected={kind === 'search'}
             onClick={() => setKind('search')}
             label={_('Search')}
+          />
+          <ScopeButton
+            selected={kind === 'series'}
+            onClick={() => setKind('series')}
+            label={_('Series')}
           />
         </div>
 
@@ -374,6 +382,8 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
             onIndex={handleIndex}
             onOpenResult={handleSearchResultClick}
           />
+        ) : kind === 'series' ? (
+          <SeriesBible bookKey={bookKey} bookHash={bookHash} appService={appService} />
         ) : isLoadingReports ? (
           <Notice
             icon={<Loader2Icon className='text-primary size-6 animate-spin' />}

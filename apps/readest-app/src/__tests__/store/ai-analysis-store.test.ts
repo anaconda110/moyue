@@ -5,19 +5,24 @@ import type { AnalysisRunContext } from '@/services/ai/analysisService';
 import { DEFAULT_AI_SETTINGS } from '@/services/ai/constants';
 import type { AIAnalysisReport, AISettings } from '@/services/ai/types';
 
-const { generateAnalysisMock, importReportsMock, runDigestPipelineMock, aiStoreMock } = vi.hoisted(
-  () => ({
-    generateAnalysisMock: vi.fn(),
-    importReportsMock: vi.fn(),
-    runDigestPipelineMock: vi.fn(),
-    aiStoreMock: {
-      saveAnalysisReport: vi.fn(),
-      getAnalysisReports: vi.fn(),
-      deleteAnalysisReport: vi.fn(),
-      getDigests: vi.fn(async () => [] as unknown[]),
-    },
-  }),
-);
+const {
+  generateAnalysisMock,
+  importReportsMock,
+  loadDatasetMock,
+  runDigestPipelineMock,
+  aiStoreMock,
+} = vi.hoisted(() => ({
+  generateAnalysisMock: vi.fn(),
+  importReportsMock: vi.fn(),
+  loadDatasetMock: vi.fn(async (): Promise<unknown> => null),
+  runDigestPipelineMock: vi.fn(),
+  aiStoreMock: {
+    saveAnalysisReport: vi.fn(),
+    getAnalysisReports: vi.fn(),
+    deleteAnalysisReport: vi.fn(),
+    getDigests: vi.fn(async () => [] as unknown[]),
+  },
+}));
 
 vi.mock('@/services/ai/digest/pipeline', () => ({
   runDigestPipeline: runDigestPipelineMock,
@@ -32,6 +37,10 @@ vi.mock('@/services/ai/analysisService', () => ({
 
 vi.mock('@/services/ai/import/aiNovelReaderV2', () => ({
   importAiNovelReaderV2Reports: importReportsMock,
+}));
+
+vi.mock('@/services/ai/import/loadDataset', () => ({
+  loadAiNovelReaderV2Dataset: loadDatasetMock,
 }));
 
 vi.mock('@/services/ai/storage/aiStore', () => ({ aiStore: aiStoreMock }));
@@ -166,6 +175,22 @@ describe('aiAnalysisStore', () => {
       toc,
     });
     expect(order).toEqual(['import', 'load']);
+  });
+
+  test('imports a dataset found in the data directory', async () => {
+    const dataset = { source: 'ai-novel-reader-v2', reports: [] };
+    loadDatasetMock.mockResolvedValueOnce(dataset);
+    const { useAIAnalysisStore } = await loadStore();
+    const toc = [{ id: 0, label: 'Chapter One', href: 'chapter-1.xhtml', index: 0 }];
+
+    await useAIAnalysisStore
+      .getState()
+      .loadReports('book-hash', { bookTitle: 'Book', authorName: 'Author', toc });
+
+    expect(importReportsMock).toHaveBeenCalledWith(
+      { bookHash: 'book-hash', bookTitle: 'Book', authorName: 'Author', toc },
+      { dataset },
+    );
   });
 
   test('tracks digest progress and keeps the finished digest', async () => {
