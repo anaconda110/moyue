@@ -68,6 +68,7 @@ import { isBookDetailsPinned, useCanPinBookDetails } from './hooks/useBookTap';
 import { useInboxDrainer } from '@/hooks/useInboxDrainer';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useTransferStore } from '@/store/transferStore';
+import { useLibraryAiStore } from '@/store/libraryAiStore';
 import { useBackgroundTexture } from '@/hooks/useBackgroundTexture';
 import { getLibraryViewSettings, saveSysSettings } from '@/helpers/settings';
 import { useAppUrlIngress } from '@/hooks/useAppUrlIngress';
@@ -148,6 +149,7 @@ import DropIndicator from '@/components/DropIndicator';
 import SettingsDialog from '@/components/settings/SettingsDialog';
 import ModalPortal from '@/components/ModalPortal';
 import TransferQueuePanel from './components/TransferQueuePanel';
+import AiBatchQueuePanel from './components/AiBatchQueuePanel';
 
 /** Skip tiny non-book artifacts during folder auto-scan (matches the manual import dialog default). */
 const AUTO_IMPORT_MIN_SIZE_BYTES = 20 * 1024;
@@ -281,6 +283,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   // transfer progress tick (~10/sec per active upload), freezing the app
   // during a bulk cloud upload (issue #5047).
   const isTransferQueueOpen = useTransferStore((state) => state.isTransferQueueOpen);
+  const isAiBatchPanelOpen = useLibraryAiStore((state) => state.isPanelOpen);
 
   // Library page pulls user replicas (dictionaries, custom fonts,
   // background textures, OPDS catalogs, Audiobookshelf servers, custom
@@ -2278,6 +2281,11 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       {isTransferQueueOpen && (
         <ModalPortal>
           <TransferQueuePanel />
+        </ModalPortal>
+      )}
+      {isAiBatchPanelOpen && (
+        <ModalPortal>
+          <AiBatchQueuePanel />
         </ModalPortal>
       )}
       <AboutWindow />
