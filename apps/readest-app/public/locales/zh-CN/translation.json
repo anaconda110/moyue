@@ -3246,5 +3246,11 @@
   "No character relationships yet.": "还没有人物关系。",
   "Pick a character, then a second one, to see how they are connected.": "选择两个人物，查看他们之间的关系路径。",
   "Pick a second character.": "再选择第二个人物。",
-  "No path between them.": "两人之间没有路径。"
+  "No path between them.": "两人之间没有路径。",
+  "This book is not part of a series.": "这本书不属于任何系列。",
+  "Set the series name and number in the book details to build one.": "在书籍详情里填写系列名称和序号即可建立设定集。",
+  "Reading the series digests...": "正在读取系列各书的摘要…",
+  "No other book in this library belongs to the series yet.": "书库中还没有同一系列的其他书。",
+  "(this book)": "（当前这本）",
+  "No digest yet.": "还没有摘要。"
 }
