@@ -8,6 +8,7 @@ import { useEnv } from '@/context/EnvContext';
 import { saveViewSettings } from '@/helpers/settings';
 import { useTranslation } from '@/hooks/useTranslation';
 import type { XRay } from '@/services/xray/snapshot';
+import { displayName, readOverlay, visibleEntities, writeOverlay } from '@/services/xray/overlay';
 import { XRAY_ENTITY_TYPES, type XRayEntity, type XRayEntityType } from '@/services/xray/types';
 import { useXRaySpoilerFree, useXRayStore } from '@/services/xray/xrayService';
 import { useBookXRay } from '../../hooks/useBookXRay';
@@ -36,9 +37,12 @@ const EntityCard: React.FC<{
   xray: XRay;
   entity: XRayEntity;
   isOpen: boolean;
+  /** What the reader calls this entity, when they renamed it. */
+  label?: string;
   onToggle: (entity: XRayEntity, open: boolean) => void;
   onSelect: (entity: XRayEntity) => void;
-}> = ({ bookKey, xray, entity, isOpen, onToggle, onSelect }) => {
+  onHide?: (entity: XRayEntity) => void;
+}> = ({ bookKey, xray, entity, isOpen, label, onToggle, onSelect, onHide }) => {
   const _ = useTranslation();
   return (
     <details
@@ -48,7 +52,7 @@ const EntityCard: React.FC<{
     >
       <summary className='flex cursor-pointer list-none items-start justify-between gap-2 [&::-webkit-details-marker]:hidden'>
         <span className='min-w-0 [overflow-wrap:anywhere]'>
-          <span className='font-semibold'>{entity.name}</span>
+          <span className='font-semibold'>{label ?? entity.name}</span>
           {entity.description && <span className='mt-0.5 block'>{entity.description}</span>}
         </span>
         <LuChevronDown
@@ -86,6 +90,15 @@ const EntityCard: React.FC<{
             ))}
           </ul>
           <XRayMentionList bookKey={bookKey} names={[entity.name, ...entity.aliases]} />
+          {onHide && (
+            <button
+              type='button'
+              onClick={() => onHide(entity)}
+              className='text-base-content/45 hover:text-base-content text-[11px] underline'
+            >
+              {_('Hide this entry')}
+            </button>
+          )}
         </div>
       )}
     </details>
@@ -127,6 +140,15 @@ const XRayView: React.FC<{ bookKey: string }> = ({ bookKey }) => {
   const [query, setQuery] = useState('');
   const [openEntities, setOpenEntities] = useState<ReadonlySet<XRayEntity>>(new Set());
   const filter = useDeferredValue(query.trim().toLocaleLowerCase());
+
+  // The reader's own corrections, kept beside the synced X-Ray.
+  const bookHash = bookKey.split('-')[0] || '';
+  const [overlay, setOverlay] = useState(() => readOverlay(bookHash));
+  const hideEntity = (entity: XRayEntity) => {
+    const next = { ...overlay, hidden: [...overlay.hidden, entity.name] };
+    setOverlay(next);
+    writeOverlay(bookHash, next);
+  };
 
   useEffect(() => {
     useXRayStore.setState({ isDocked: true });
@@ -183,13 +205,13 @@ const XRayView: React.FC<{ bookKey: string }> = ({ bookKey }) => {
 
   const byType = useMemo(() => {
     const groups = new Map<XRayEntityType, XRayEntity[]>();
-    for (const entity of xray?.entities ?? []) {
+    for (const entity of visibleEntities(xray?.entities ?? [], overlay)) {
       const group = groups.get(entity.type);
       if (group) group.push(entity);
       else groups.set(entity.type, [entity]);
     }
     return groups;
-  }, [xray]);
+  }, [xray, overlay]);
 
   if (!xray)
     return (
@@ -295,8 +317,10 @@ const XRayView: React.FC<{ bookKey: string }> = ({ bookKey }) => {
                       xray={xray}
                       entity={entity}
                       isOpen={openEntities.has(entity) || (!!filter && matches.length === 1)}
+                      label={displayName(entity, overlay)}
                       onToggle={toggle}
                       onSelect={select}
+                      onHide={hideEntity}
                     />
                   ) : event ? (
                     <div className='border-base-content/20 border-s ps-3'>
