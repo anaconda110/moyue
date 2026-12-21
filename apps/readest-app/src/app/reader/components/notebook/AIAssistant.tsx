@@ -83,6 +83,7 @@ const AIAssistantChat = ({
   bookTitle,
   authorName,
   currentPage,
+  sectionIndex,
   backend,
   sourceStore,
   currentTurnId,
@@ -95,6 +96,8 @@ const AIAssistantChat = ({
   bookTitle: string;
   authorName: string;
   currentPage: number;
+  /** Spine section the reader is in, the chapter the scope toggle pins. */
+  sectionIndex: number;
   backend: RetrievalBackend;
   sourceStore: ReedySourceStore;
   currentTurnId: string | null;
@@ -102,6 +105,19 @@ const AIAssistantChat = ({
   onSourceClick?: (source: SourceItem) => void;
   onResetIndex: () => void;
 }) => {
+  const _ = useTranslation();
+  // Off by default: a chat searches the whole book unless the reader asks
+  // for the current chapter.
+  const [scopeToChapter, setScopeToChapter] = useState(false);
+  const scopeRef = useRef({ scopeToChapter, sectionIndex });
+  useEffect(() => {
+    scopeRef.current = { scopeToChapter, sectionIndex };
+  });
+  const consumeSectionIndex = useCallback(
+    () => (scopeRef.current.scopeToChapter ? scopeRef.current.sectionIndex : undefined),
+    [],
+  );
+
   const {
     activeConversationId,
     activeConversationBookHash,
@@ -137,6 +153,7 @@ const AIAssistantChat = ({
     currentPage,
     backend,
     sourceStore,
+    consumeSectionIndex,
     onTurnStart: setCurrentTurnId,
   });
 
@@ -150,6 +167,7 @@ const AIAssistantChat = ({
       currentPage,
       backend,
       sourceStore,
+      consumeSectionIndex,
       onTurnStart: setCurrentTurnId,
     };
   });
@@ -199,6 +217,22 @@ const AIAssistantChat = ({
   return (
     <div className='flex h-full min-h-0 flex-col'>
       <ChatModelMenu aiSettings={aiSettings} />
+      <div className='border-base-300/50 flex items-center gap-2 border-b px-3 py-1.5'>
+        <BookOpenIcon className='text-base-content/60 size-4 shrink-0' />
+        <span className='text-base-content/60 text-xs'>{_('Scope')}</span>
+        <button
+          type='button'
+          aria-pressed={scopeToChapter}
+          onClick={() => setScopeToChapter((current) => !current)}
+          className={`btn btn-xs ms-auto h-7 max-w-[10rem] gap-1 px-1.5 ${
+            scopeToChapter ? 'btn-active' : 'btn-ghost'
+          }`}
+        >
+          <span className='truncate text-xs'>
+            {scopeToChapter ? _('This chapter') : _('Whole book')}
+          </span>
+        </button>
+      </div>
       <div className='min-h-0 flex-1'>
         <AIAssistantWithRuntime
           adapter={adapter}
@@ -355,6 +389,7 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
   const bookTitle = bookData?.book?.title || 'Unknown';
   const authorName = bookData?.book?.author || '';
   const currentPage = progress?.pageinfo?.current ?? 0;
+  const sectionIndex = progress?.section?.current ?? 0;
   const aiSettings = settings?.aiSettings;
 
   // Per-instance source store, plus the active backend chosen via the same
@@ -489,6 +524,7 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
       bookTitle={bookTitle}
       authorName={authorName}
       currentPage={currentPage}
+      sectionIndex={sectionIndex}
       backend={backend}
       sourceStore={sourceStore}
       currentTurnId={currentTurnId}

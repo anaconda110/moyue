@@ -19,6 +19,7 @@ import {
   type IndexStats,
   type RetrievalBackend,
   type SearchBookResponse,
+  type SearchOptions,
 } from './retrievalBackend';
 import type { ReedySourceStore } from './reedySourceStore';
 
@@ -145,13 +146,14 @@ export class ReedyBackend implements RetrievalBackend {
   async searchBook(
     query: string,
     bookHash: string,
-    options: { topK: number; spoilerBoundPosition?: number },
+    options: SearchOptions,
   ): Promise<SearchBookResponse> {
     const { retriever } = await this.reedyReady;
     const result = await retriever.search({
       bookHash,
       query,
       k: options.topK,
+      sectionIndex: options.sectionIndex,
       spoilerBoundPosition: options.spoilerBoundPosition,
       activeEmbeddingModel: this.model,
     });
@@ -173,9 +175,10 @@ export class ReedyBackend implements RetrievalBackend {
     bookHash: string;
     turnId: string;
     sourceStore: ReedySourceStore;
+    sectionIndex?: number;
     spoilerBoundPosition?: number;
   }): Tool {
-    const { bookHash, turnId, sourceStore, spoilerBoundPosition } = args;
+    const { bookHash, turnId, sourceStore, sectionIndex, spoilerBoundPosition } = args;
     // Wrap the retriever so each lookupPassage call also appends its result
     // to the sourceStore — the Sources dropdown reads from the same store.
     const lazyRetriever: BookRetriever = {
@@ -194,6 +197,7 @@ export class ReedyBackend implements RetrievalBackend {
       retriever: lazyRetriever,
       activeEmbeddingModel: this.model,
       turnState: createTurnState(),
+      sectionIndex,
       spoilerBoundPosition,
       onEvent: (event) => {
         // Map the tool's lifecycle events into the metrics schema. The
