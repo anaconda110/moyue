@@ -13,7 +13,10 @@ import { aiLogger } from '../logger';
 const lunr = require('lunr') as typeof import('lunr');
 
 const DB_NAME = 'readest-ai';
-const DB_VERSION = 5;
+// v6: databases created at v5 before the digests store existed never ran the
+// upgrade again, so opening at v5 left them without it. The bump re-runs the
+// missing-store checks below and adds it.
+const DB_VERSION = 6;
 const CHUNKS_STORE = 'chunks';
 const META_STORE = 'bookMeta';
 const BM25_STORE = 'bm25Indices';

@@ -25,6 +25,7 @@ const createMockIDB = () => {
   }
 
   const stores = new Map<string, StoreDef>();
+  let currentVersion = 0;
   let nextTxAbort: { shouldAbort: boolean; error: Error | null } | null = null;
 
   const makeDB = () => ({
@@ -182,11 +183,20 @@ const createMockIDB = () => {
     reset: () => {
       stores.clear();
       nextTxAbort = null;
+      currentVersion = 0;
     },
     abortNextTransaction: (error: Error | null = null) => {
       nextTxAbort = { shouldAbort: true, error };
     },
-    open: vi.fn(() => {
+    /** Pre-create stores as an older schema version would have left them. */
+    seed: (names: string[], version: number) => {
+      for (const name of names) {
+        stores.set(name, { keyPath: 'id', records: new Map(), indexes: new Map() });
+      }
+      currentVersion = version;
+    },
+    hasStore: (name: string) => stores.has(name),
+    open: vi.fn((_name: string, version = 1) => {
       const db = makeDB();
       const req: {
         result: ReturnType<typeof makeDB>;
@@ -202,8 +212,11 @@ const createMockIDB = () => {
         error: null,
       };
       queueMicrotask(() => {
-        if (stores.size === 0) {
-          req.onupgradeneeded?.({ target: req, oldVersion: 0 });
+        // IndexedDB runs the upgrade only when the requested version is newer
+        // than the stored one; that is the whole point of bumping DB_VERSION.
+        if (version > currentVersion) {
+          req.onupgradeneeded?.({ target: req, oldVersion: currentVersion });
+          currentVersion = version;
         }
         req.onsuccess?.();
       });
@@ -434,5 +447,23 @@ describe('AI Store', () => {
       mockIDB.abortNextTransaction(new Error('QuotaExceededError'));
       await expect(aiStore.clearBookConversations('book-a')).rejects.toThrow('QuotaExceededError');
     });
+  });
+});
+
+describe('AI Store schema upgrades', () => {
+  // The digests store was added under v5 after some databases had already been
+  // created at v5 without it. Opening at the same version never runs
+  // onupgradeneeded, so only a version bump creates the missing store.
+  test('creates the digests store on an existing database that lacks it', async () => {
+    mockIDB.reset();
+    mockIDB.seed(
+      ['chunks', 'bookMeta', 'bm25Indices', 'conversations', 'messages', 'analysisReports'],
+      5,
+    );
+
+    await aiStore.recoverFromError();
+
+    await expect(aiStore.getDigests('missing-book')).resolves.toEqual([]);
+    expect(mockIDB.hasStore('digests')).toBe(true);
   });
 });
