@@ -73,22 +73,44 @@ export function buildPromptContext(args: BuildContextArgs): BuiltContext {
       .filter((l) => l.expendable)
       .sort((a, b) => a.shrinkPriority - b.shrinkPriority);
 
+    // Layers with nothing to render, or with nothing shorter left to offer,
+    // are dropped from the pass. Bumping them would only list them in
+    // `truncated`, and a shrink() that keeps returning the same text would
+    // keep the loop going without making the prompt any smaller.
+    const exhausted = new Set<PromptLayer>();
+
     let madeProgress = true;
     outer: while (tokens > totalBudget && madeProgress) {
       madeProgress = false;
       for (const layer of shrinkOrder) {
+        if (exhausted.has(layer)) continue;
         const currentLevel = levels.get(layer) ?? 0;
+        const currentText = renderAtLevel(layer, currentLevel) ?? '';
+        if (currentText.length === 0) {
+          exhausted.add(layer);
+          continue;
+        }
         const nextLevel = currentLevel + 1;
         const probe = layer.shrink(nextLevel);
         levels.set(layer, nextLevel);
+        if (probe == null || probe === currentText) {
+          // Nothing shorter left: this layer is at its shortest form, or
+          // gone. Dropping a non-empty layer is progress even when it alone
+          // does not get the prompt under budget.
+          exhausted.add(layer);
+          if (probe == null) {
+            if (!truncated.includes(layer.name)) truncated.push(layer.name);
+            madeProgress = true;
+            ({ text, tokens } = compose());
+            if (tokens <= totalBudget) break outer;
+          }
+          continue;
+        }
         if (!truncated.includes(layer.name)) truncated.push(layer.name);
         madeProgress = true;
         ({ text, tokens } = compose());
         // If this single bump took us under budget, stop early.
         if (tokens <= totalBudget) break outer;
-        // If the probe was null AND every later level is also null, we've
-        // dropped this layer; move on to the next layer in the loop.
-        if (probe == null) continue;
       }
     }
   }

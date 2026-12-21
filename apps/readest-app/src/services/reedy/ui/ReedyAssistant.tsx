@@ -25,11 +25,13 @@ import {
 import {
   DEFAULT_POLICY,
   createBookMemoryLayer,
+  createNotebookMemoryLayer,
   createPolicyLayer,
   createReadingLayer,
   createSkillLayer,
   createToolCatalogLayer,
   createUserMemoryLayer,
+  type NotebookMemoryInput,
   type SkillInstructions,
 } from '../context';
 import { MemoryService } from '../memory/MemoryService';
@@ -50,6 +52,11 @@ export interface ReedyAssistantProps {
   bookKey: string;
   aiSettings: AISettings;
   readingContext: ReadingContextSnapshot;
+  /**
+   * The reader's Notebook Markdown and this book's digest, read at prompt
+   * build time so unsaved edits and freshly generated digests are picked up.
+   */
+  getNotebookMemory: () => NotebookMemoryInput;
   /** Stable id for the current user (used as the scope_key for user memory). */
   userId?: string;
   /** Wired by the notebook to `getView(bookKey)?.goTo(cfi)` on click. */
@@ -73,6 +80,7 @@ export function ReedyAssistant({
   bookHash,
   aiSettings,
   readingContext,
+  getNotebookMemory,
   userId = 'local',
   onNavigateToCfi,
   onSaveAnswer,
@@ -217,12 +225,13 @@ export function ReedyAssistant({
       })(),
       createReadingLayer(readingRef.current),
       createToolCatalogLayer(reg.list()),
+      createNotebookMemoryLayer(getNotebookMemory),
       createBookMemoryLayer(() => bookMemorySnapshotRef.current),
       createUserMemoryLayer(() => userMemorySnapshotRef.current),
     ];
 
     return new AgentRuntime({ model: models.chat, tools: reg, layers });
-  }, [reedy, models.chat, models.embedding, bookHash, userId]);
+  }, [reedy, models.chat, models.embedding, bookHash, userId, getNotebookMemory]);
 
   const messages = useReedyStore((s) => s.messages);
   const isRunning = useReedyStore((s) => s.isRunning);

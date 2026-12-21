@@ -1,9 +1,18 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useNotebookDocumentStore } from '@/store/notebookDocumentStore';
+import { getNotebookMarkdown, useNotebookDocumentStore } from '@/store/notebookDocumentStore';
 
 describe('notebookDocumentStore', () => {
   beforeEach(() => useNotebookDocumentStore.getState().reset());
+
+  it('exposes the live markdown, including unsaved edits, for prompt context', () => {
+    const store = useNotebookDocumentStore.getState();
+    store.hydrate('book', 'saved', 100);
+    store.mutate('book', 'unsaved');
+
+    expect(getNotebookMarkdown('book')).toBe('unsaved');
+    expect(getNotebookMarkdown('other-book')).toBeNull();
+  });
 
   it('tracks recovery availability and can discard a blocked draft', () => {
     const store = useNotebookDocumentStore.getState();

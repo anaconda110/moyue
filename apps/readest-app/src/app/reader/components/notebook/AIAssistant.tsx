@@ -15,6 +15,8 @@ import { useBookDataStore } from '@/store/bookDataStore';
 import { useReaderStore } from '@/store/readerStore';
 import { useBookProgress } from '@/store/readerProgressStore';
 import { useAIChatStore } from '@/store/aiChatStore';
+import { useAIAnalysisStore } from '@/store/aiAnalysisStore';
+import { getNotebookMarkdown, useNotebookDocumentStore } from '@/store/notebookDocumentStore';
 import { aiLogger, createTauriAdapter } from '@/services/ai';
 import {
   LegacyIdbBackend,
@@ -27,6 +29,8 @@ import {
 import type { EmbeddingProgress, AISettings, AIMessage } from '@/services/ai/types';
 import { buildAnswerNote } from '@/services/ai/saveNote';
 import type { RetrievedChunk } from '@/services/reedy/retrieval/BookRetriever';
+import { composeNotebookMemory, type NotebookMemoryInput } from '@/services/reedy/context';
+import { findNotebookRecord } from '@/app/reader/utils/notebookDocument';
 import { useEnv } from '@/context/EnvContext';
 import { isTauriAppPlatform } from '@/services/environment';
 import type { AppService } from '@/types/system';
@@ -37,6 +41,7 @@ import { Button } from '@/components/ui/button';
 import { Loader2Icon, BookOpenIcon } from 'lucide-react';
 import { Thread } from '@/components/assistant/Thread';
 import ChatModelMenu from './ChatModelMenu';
+import { NotebookContextNotice } from './NotebookContextNotice';
 
 // Helper function to convert AIMessage array to ExportedMessageRepository format
 // Each message needs to be wrapped with { message, parentId } structure
@@ -90,6 +95,7 @@ const AIAssistantChat = ({
   setCurrentTurnId,
   onSourceClick,
   onResetIndex,
+  getReaderContext,
 }: {
   aiSettings: AISettings;
   bookHash: string;
@@ -104,6 +110,7 @@ const AIAssistantChat = ({
   setCurrentTurnId: (id: string) => void;
   onSourceClick?: (source: SourceItem) => void;
   onResetIndex: () => void;
+  getReaderContext: () => string | null;
 }) => {
   const _ = useTranslation();
   // Off by default: a chat searches the whole book unless the reader asks
@@ -154,6 +161,7 @@ const AIAssistantChat = ({
     backend,
     sourceStore,
     consumeSectionIndex,
+    getReaderContext,
     onTurnStart: setCurrentTurnId,
   });
 
@@ -168,6 +176,7 @@ const AIAssistantChat = ({
       backend,
       sourceStore,
       consumeSectionIndex,
+      getReaderContext,
       onTurnStart: setCurrentTurnId,
     };
   });
@@ -355,6 +364,48 @@ const AIAssistant = ({ bookKey }: AIAssistantProps) => {
   const { settings } = useSettingsStore();
   const getBookData = useBookDataStore((s) => s.getBookData);
   const bookData = getBookData(bookKey);
+  const bookHash = bookKey.split('-')[0] || '';
+  const aiEnabled = settings?.aiSettings?.enabled === true;
+
+  // The reader's own writing is context for every AI turn: the Notebook as
+  // the coordinator holds it (unsaved edits included), falling back to the
+  // saved record, plus the whole-book digest when one exists. Read at prompt
+  // build time so an edit or a digest that lands mid-session is picked up.
+  const durableNotebookMarkdown = useMemo(
+    () => findNotebookRecord(bookData?.config?.booknotes ?? [])?.note ?? '',
+    [bookData?.config?.booknotes],
+  );
+  // A ref, so saving the notebook does not rebuild the agent runtime on
+  // every debounce; the provider still reads the latest value per turn.
+  const durableNotebookRef = useRef(durableNotebookMarkdown);
+  useEffect(() => {
+    durableNotebookRef.current = durableNotebookMarkdown;
+  }, [durableNotebookMarkdown]);
+  const getNotebookMemory = useCallback(
+    (): NotebookMemoryInput => ({
+      notebookMarkdown: getNotebookMarkdown(bookHash) ?? durableNotebookRef.current,
+      bookDigest: useAIAnalysisStore.getState().digestRuns[bookHash]?.book ?? null,
+    }),
+    [bookHash],
+  );
+  const getReaderContext = useCallback(
+    () => composeNotebookMemory(getNotebookMemory()),
+    [getNotebookMemory],
+  );
+
+  // Digests live in IndexedDB; load them once per book so the prompt can
+  // carry one without the reader opening the Analysis tab first.
+  const loadDigests = useAIAnalysisStore((s) => s.loadDigests);
+  useEffect(() => {
+    if (bookHash && aiEnabled) void loadDigests(bookHash);
+  }, [bookHash, aiEnabled, loadDigests]);
+
+  // A quiet notice, because the Notebook is private on-device writing and
+  // this is the moment it starts travelling to the AI provider.
+  const hasNotebook = useNotebookDocumentStore((s) => {
+    const session = s.sessions[bookHash];
+    return (session ? session.content : durableNotebookMarkdown).trim().length > 0;
+  });
 
   const reedyRuntime = settings?.aiSettings?.reedy?.runtime ?? 'mvp';
   const useAgentRuntime =
@@ -365,11 +416,24 @@ const AIAssistant = ({ bookKey }: AIAssistantProps) => {
     isTauriAppPlatform() &&
     !!bookData?.bookDoc;
 
-  if (useAgentRuntime) return <ReedyAgentAssistantBridge bookKey={bookKey} />;
-  return <LegacyAIAssistant bookKey={bookKey} />;
+  return (
+    <div className='flex h-full min-h-0 flex-col'>
+      {aiEnabled && hasNotebook && <NotebookContextNotice />}
+      <div className='min-h-0 flex-1'>
+        {useAgentRuntime ? (
+          <ReedyAgentAssistantBridge bookKey={bookKey} getNotebookMemory={getNotebookMemory} />
+        ) : (
+          <LegacyAIAssistant bookKey={bookKey} getReaderContext={getReaderContext} />
+        )}
+      </div>
+    </div>
+  );
 };
 
-const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
+const LegacyAIAssistant = ({
+  bookKey,
+  getReaderContext,
+}: AIAssistantProps & { getReaderContext: () => string | null }) => {
   const _ = useTranslation();
   const { appService } = useEnv();
   const { settings } = useSettingsStore();
@@ -531,6 +595,7 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
       setCurrentTurnId={setCurrentTurnId}
       onSourceClick={handleSourceClick}
       onResetIndex={handleResetIndex}
+      getReaderContext={getReaderContext}
     />
   );
 };
@@ -543,7 +608,10 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
  * user is on the MVP path. The flag check in AIAssistant guarantees this
  * only renders when aiSettings.reedy.runtime === 'agent'.
  */
-const ReedyAgentAssistantBridge = ({ bookKey }: AIAssistantProps) => {
+const ReedyAgentAssistantBridge = ({
+  bookKey,
+  getNotebookMemory,
+}: AIAssistantProps & { getNotebookMemory: () => NotebookMemoryInput }) => {
   const { appService } = useEnv();
   const { settings } = useSettingsStore();
   const getBookData = useBookDataStore((s) => s.getBookData);
@@ -599,6 +667,7 @@ const ReedyAgentAssistantBridge = ({ bookKey }: AIAssistantProps) => {
       bookKey={bookKey}
       aiSettings={aiSettings}
       readingContext={readingContext}
+      getNotebookMemory={getNotebookMemory}
       onNavigateToCfi={handleNavigate}
       onSaveAnswer={handleSaveAnswer}
     />
