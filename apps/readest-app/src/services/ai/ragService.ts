@@ -25,10 +25,34 @@ export interface BookDocType {
   metadata?: { title?: string | { [key: string]: string }; author?: string | { name?: string } };
 }
 
-export async function isBookIndexed(bookHash: string): Promise<boolean> {
-  const indexed = await aiStore.isIndexed(bookHash);
-  aiLogger.rag.isIndexed(bookHash, indexed);
-  return indexed;
+/**
+ * The embedding model id the current settings will use. Constructing the
+ * model is cheap; it does not load anything until `prepare()`.
+ */
+export function getConfiguredEmbeddingModelId(settings: AISettings): string {
+  return createLocalEmbeddingModel(
+    settings.ragEngine,
+    settings.ragFallback ?? true,
+    settings.ragCacheLimitMB,
+  ).id;
+}
+
+/**
+ * True when the stored vectors were produced by another embedding model than
+ * the one selected now. Cosine similarity across models is meaningless, so
+ * such an index can only answer from BM25 until it is rebuilt.
+ */
+export function isIndexStale(meta: BookIndexMeta | null, settings: AISettings): boolean {
+  if (!meta || meta.totalChunks === 0) return false;
+  return meta.embeddingModel !== getConfiguredEmbeddingModelId(settings);
+}
+
+export async function isBookIndexed(bookHash: string, settings?: AISettings): Promise<boolean> {
+  const meta = await aiStore.getMeta(bookHash);
+  const indexed = meta !== null && meta.totalChunks > 0;
+  const usable = indexed && !(settings && isIndexStale(meta, settings));
+  aiLogger.rag.isIndexed(bookHash, usable);
+  return usable;
 }
 
 function extractTitle(metadata?: BookDocType['metadata']): string {
@@ -80,9 +104,20 @@ async function indexBookInternal(
   const startTime = Date.now();
   const title = extractTitle(bookDoc.metadata);
 
-  if (await aiStore.isIndexed(bookHash)) {
+  const existing = await aiStore.getMeta(bookHash);
+  if (existing && existing.totalChunks > 0 && !isIndexStale(existing, settings)) {
     aiLogger.rag.isIndexed(bookHash, true);
     return;
+  }
+  if (existing && existing.totalChunks > 0) {
+    // The stored vectors came from another model. Drop them so this run
+    // rebuilds the index instead of reusing vectors nothing can query.
+    aiLogger.rag.staleIndex(
+      bookHash,
+      existing.embeddingModel,
+      getConfiguredEmbeddingModelId(settings),
+    );
+    await aiStore.clearBook(bookHash);
   }
 
   aiLogger.rag.indexStart(bookHash, title);
@@ -244,20 +279,31 @@ export async function hybridSearch(
   aiLogger.search.query(query, maxPage);
   let queryEmbedding: number[] | null = null;
 
-  try {
-    const embeddingModel = createLocalEmbeddingModel(
-      settings.ragEngine,
-      settings.ragFallback ?? true,
-      settings.ragCacheLimitMB,
+  const meta = await aiStore.getMeta(bookHash);
+  if (isIndexStale(meta, settings)) {
+    // A vector from the current model cannot be compared with the stored
+    // ones. Search text instead of scoring noise.
+    aiLogger.rag.staleIndex(
+      bookHash,
+      meta!.embeddingModel,
+      getConfiguredEmbeddingModelId(settings),
     );
-    const [embedding] = await withRetryAndTimeout(
-      () => embeddingModel.embed([query]),
-      AI_TIMEOUTS.EMBEDDING_SINGLE,
-      AI_RETRY_CONFIGS.EMBEDDING,
-    );
-    queryEmbedding = embedding ?? null;
-  } catch {
-    // bm25 only fallback
+  } else {
+    try {
+      const embeddingModel = createLocalEmbeddingModel(
+        settings.ragEngine,
+        settings.ragFallback ?? true,
+        settings.ragCacheLimitMB,
+      );
+      const [embedding] = await withRetryAndTimeout(
+        () => embeddingModel.embed([query]),
+        AI_TIMEOUTS.EMBEDDING_SINGLE,
+        AI_RETRY_CONFIGS.EMBEDDING,
+      );
+      queryEmbedding = embedding ?? null;
+    } catch {
+      // bm25 only fallback
+    }
   }
 
   const results = await aiStore.hybridSearch(

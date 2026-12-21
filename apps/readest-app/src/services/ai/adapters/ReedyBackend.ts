@@ -89,13 +89,16 @@ export class ReedyBackend implements RetrievalBackend {
     const { reedy } = await this.reedyReady;
     const meta = await reedy.getBookMeta(bookHash);
     if (!meta) return null;
+    const indexed = meta.indexingStatus === 'indexed' && meta.chunkCount > 0;
     return {
-      indexed: meta.indexingStatus === 'indexed' && meta.chunkCount > 0,
+      indexed,
       status: meta.indexingStatus,
       chunkCount: meta.chunkCount,
       embeddingModel: meta.embeddingModel,
       embeddingDim: meta.embeddingDim,
       error: meta.error,
+      // Same check BookRetriever makes before it searches this book.
+      stale: indexed && meta.embeddingModel !== this.model.id,
     };
   }
 

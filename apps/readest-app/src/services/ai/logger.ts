@@ -106,6 +106,12 @@ export const aiLogger = {
       log('error', 'RAG', `Index failed`, { bookHash, error }),
     isIndexed: (bookHash: string, indexed: boolean) =>
       log('debug', 'RAG', `isIndexed check`, { bookHash, indexed }),
+    staleIndex: (bookHash: string, storedModel: string, currentModel: string) =>
+      log('warn', 'RAG', `Index is stale; re-index required`, {
+        bookHash,
+        storedModel,
+        currentModel,
+      }),
   },
   provider: {
     init: (provider: string, model: string) =>

@@ -92,6 +92,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
 
   const [kind, setKind] = useState<AnalysisScope>('chapter');
   const [indexed, setIndexed] = useState(false);
+  const [indexStale, setIndexStale] = useState(false);
   const [isLoadingIndex, setIsLoadingIndex] = useState(true);
   const [isIndexing, setIsIndexing] = useState(false);
   const [indexProgress, setIndexProgress] = useState<EmbeddingProgress | null>(null);
@@ -127,13 +128,19 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
       return;
     }
     setIsLoadingIndex(true);
-    backend
-      .isIndexed(bookHash)
-      .then((value) => {
-        if (alive) setIndexed(value);
+    const stats = backend.getIndexStats
+      ? backend.getIndexStats(bookHash).catch(() => null)
+      : Promise.resolve(null);
+    Promise.all([backend.isIndexed(bookHash), stats])
+      .then(([value, indexStats]) => {
+        if (!alive) return;
+        setIndexed(value);
+        setIndexStale(indexStats?.stale === true);
       })
       .catch(() => {
-        if (alive) setIndexed(false);
+        if (!alive) return;
+        setIndexed(false);
+        setIndexStale(false);
       })
       .finally(() => {
         if (alive) setIsLoadingIndex(false);
@@ -155,6 +162,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
     try {
       await backend.indexBook(bookDoc, bookHash, { onProgress: setIndexProgress });
       setIndexed(true);
+      setIndexStale(false);
     } catch (error) {
       setIndexError(error instanceof Error ? error.message : String(error));
       setIndexed(false);
@@ -264,7 +272,8 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
           : kind === 'chapter'
             ? chapterTitle || _('This chapter')
             : _('Whole book');
-  const canGenerate = aiEnabled && !!bookDoc && (kind !== 'book' || (!!backend && indexed));
+  const canGenerate =
+    aiEnabled && !!bookDoc && (kind !== 'book' || (!!backend && indexed && !indexStale));
   const hasResult = kind === 'digest' ? digestRun?.status === 'complete' : !!report;
 
   return (
@@ -380,6 +389,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
             currentPage={currentPage}
             spoilerProtection={aiSettings?.spoilerProtection === true}
             indexed={indexed}
+            indexStale={indexStale}
             isIndexing={isIndexing}
             indexProgress={indexProgress}
             indexError={indexError}
@@ -392,6 +402,14 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
           <Notice
             icon={<Loader2Icon className='text-primary size-6 animate-spin' />}
             title={_('Loading saved analyses...')}
+          />
+        ) : kind === 'book' && indexStale ? (
+          <StaleIndexState
+            isIndexing={isIndexing}
+            progress={indexProgress}
+            error={indexError}
+            onIndex={() => void handleIndex()}
+            canIndex={!!bookDoc && !!backend}
           />
         ) : kind === 'book' && !indexed ? (
           <IndexState
@@ -577,6 +595,49 @@ function IndexState({
       <Button size='sm' className='h-8 text-xs' onClick={onIndex} disabled={!canIndex}>
         <BookOpenIcon className='size-3.5' />
         {_('Start Indexing')}
+      </Button>
+    </div>
+  );
+}
+
+function StaleIndexState({
+  isIndexing,
+  progress,
+  error,
+  onIndex,
+  canIndex,
+}: {
+  isIndexing: boolean;
+  progress: EmbeddingProgress | null;
+  error: string | null;
+  onIndex: () => void;
+  canIndex: boolean;
+}) {
+  const _ = useTranslation();
+  if (isIndexing || error) {
+    return (
+      <IndexState
+        isLoading={false}
+        isIndexing={isIndexing}
+        progress={progress}
+        error={error}
+        onIndex={onIndex}
+        canIndex={canIndex}
+      />
+    );
+  }
+
+  return (
+    <div className='flex h-full flex-col items-center justify-center gap-3 px-5 text-center'>
+      <div className='bg-warning/10 rounded-full p-3'>
+        <AlertTriangleIcon className='text-warning size-6' />
+      </div>
+      <p className='text-base-content/55 max-w-sm text-sm'>
+        {_('The index uses a different embedding model. Re-index this book to search.')}
+      </p>
+      <Button size='sm' className='h-8 text-xs' onClick={onIndex} disabled={!canIndex}>
+        <RotateCwIcon className='size-3.5' />
+        {_('Re-index Book')}
       </Button>
     </div>
   );
