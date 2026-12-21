@@ -27,6 +27,7 @@ const renderActions = () =>
       onTag={noop}
       onDetails={noop}
       onStatus={noop}
+      onAiProcess={noop}
       onDownload={noop}
       onSend={noop}
       onSendNearby={noop}
@@ -35,9 +36,9 @@ const renderActions = () =>
     />,
   );
 
-// The bar holds ten actions. Between the 4-column grid breakpoint (500px) and
-// the width a single row needs, a centered row overflowed both edges, hiding
-// Open on the left and Cancel on the right (#6969).
+// The bar holds eleven actions. Between the 4-column grid breakpoint (500px)
+// and the width a single row needs, a centered row overflowed both edges,
+// hiding Open on the left and Cancel on the right (#6969).
 describe('library select-mode actions', () => {
   for (const width of [320, 384, 501, 540, 600, 700, 1024]) {
     for (const dir of ['ltr', 'rtl']) {
@@ -46,7 +47,7 @@ describe('library select-mode actions', () => {
         document.documentElement.dir = dir;
         const { getAllByRole } = renderActions();
         const buttons = getAllByRole('button');
-        expect(buttons).toHaveLength(10);
+        expect(buttons).toHaveLength(11);
         for (const button of buttons) {
           const rect = button.getBoundingClientRect();
           expect(rect.left, button.textContent ?? '').toBeGreaterThanOrEqual(0);

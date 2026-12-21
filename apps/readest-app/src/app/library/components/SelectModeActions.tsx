@@ -10,6 +10,7 @@ import {
   MdWifiTethering,
   MdLabelOutline,
   MdOutlineArchive,
+  MdAutoAwesome,
 } from 'react-icons/md';
 import { IoShareSocialOutline } from 'react-icons/io5';
 import { LuFolderPlus } from 'react-icons/lu';
@@ -34,6 +35,10 @@ interface SelectModeActionsProps {
   onTag: () => void;
   onDetails: () => void;
   onStatus: () => void;
+  // Queues every selected book for background AI processing (retrieval index,
+  // then the whole-book digest). Disabled while the AI Assistant is off.
+  onAiProcess: () => void;
+  aiProcessEnabled?: boolean;
   // Queues every cloud-only book in the selection, groups included (#5244).
   onDownload: () => void;
   // The macOS / iPad share popover is anchored to the selected book's
@@ -65,6 +70,8 @@ const SelectModeActions: React.FC<SelectModeActionsProps> = ({
   onTag,
   onDetails,
   onStatus,
+  onAiProcess,
+  aiProcessEnabled = true,
   onDownload,
   onSend,
   sendNearbyEnabled = false,
@@ -166,6 +173,16 @@ const SelectModeActions: React.FC<SelectModeActionsProps> = ({
         >
           <MdInfoOutline />
           <div>{_('Details')}</div>
+        </button>
+        <button
+          onClick={onAiProcess}
+          className={clsx(
+            'flex flex-col items-center justify-center gap-1',
+            (!hasSelection || !aiProcessEnabled) && 'btn-disabled opacity-50',
+          )}
+        >
+          <MdAutoAwesome />
+          <div>{_('AI Process')}</div>
         </button>
         <button
           onClick={onDownload}
