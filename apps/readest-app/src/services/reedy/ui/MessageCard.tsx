@@ -1,6 +1,9 @@
 'use client';
 
 import { memo } from 'react';
+import { StickyNoteIcon } from 'lucide-react';
+
+import { useTranslation } from '@/hooks/useTranslation';
 import type { ReedyMessage, ReedyMessagePart } from '../store/reedyStore';
 import { AssistantTextPart, UserTextPart } from './parts/TextPart';
 import { ToolCallPart } from './parts/ToolCallPart';
@@ -19,10 +22,13 @@ import { AbortPart, ErrorPart } from './parts/StatusParts';
 export const MessageCard = memo(function MessageCard({
   message,
   onSourceClick,
+  onSaveAnswer,
 }: {
   message: ReedyMessage;
   onSourceClick?: (cfi: string) => void;
+  onSaveAnswer?: (text: string) => void;
 }) {
+  const _ = useTranslation();
   if (message.role === 'user') {
     return (
       <div className='animate-in fade-in mx-auto mb-3 flex w-full justify-end duration-200'>
@@ -33,6 +39,11 @@ export const MessageCard = memo(function MessageCard({
     );
   }
 
+  const answer = message.parts
+    .filter((part) => part.type === 'text')
+    .map((part) => part.text)
+    .join('\n\n');
+
   return (
     <div className='animate-in fade-in mb-4 flex w-full duration-200'>
       <div className='flex w-full min-w-0 flex-col gap-1'>
@@ -41,6 +52,16 @@ export const MessageCard = memo(function MessageCard({
         ))}
         {message.finishReason === 'error' && message.parts.every((p) => p.type !== 'error') && (
           <ErrorPart part={{ type: 'error', kind: 'unknown', message: 'Turn ended in error.' }} />
+        )}
+        {onSaveAnswer && answer.trim() && (
+          <button
+            type='button'
+            onClick={() => onSaveAnswer(answer)}
+            className='text-base-content/40 hover:bg-base-200 hover:text-base-content mt-0.5 inline-flex items-center gap-1 self-start rounded-md px-1.5 py-0.5 text-[11px] transition-colors'
+          >
+            <StickyNoteIcon className='size-3' />
+            {_('Save as note')}
+          </button>
         )}
       </div>
     </div>

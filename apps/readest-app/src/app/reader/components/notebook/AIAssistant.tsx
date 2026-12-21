@@ -25,6 +25,7 @@ import {
   type SourceItem,
 } from '@/services/ai/adapters';
 import type { EmbeddingProgress, AISettings, AIMessage } from '@/services/ai/types';
+import { buildAnswerNote } from '@/services/ai/saveNote';
 import type { RetrievedChunk } from '@/services/reedy/retrieval/BookRetriever';
 import { useEnv } from '@/context/EnvContext';
 import { isTauriAppPlatform } from '@/services/environment';
@@ -504,6 +505,7 @@ const ReedyAgentAssistantBridge = ({ bookKey }: AIAssistantProps) => {
   const { appService } = useEnv();
   const { settings } = useSettingsStore();
   const getBookData = useBookDataStore((s) => s.getBookData);
+  const updateBooknotes = useBookDataStore((s) => s.updateBooknotes);
   const getView = useReaderStore((s) => s.getView);
   const bookData = getBookData(bookKey);
   // Reactive: agent runtime needs the latest reading position to seed
@@ -530,6 +532,21 @@ const ReedyAgentAssistantBridge = ({ bookKey }: AIAssistantProps) => {
     [bookKey, getView],
   );
 
+  // Keeps an answer that is worth coming back to: it lands in the notebook,
+  // anchored to the chapter it was asked in.
+  const handleSaveAnswer = useCallback(
+    (text: string) => {
+      const cfi =
+        progress?.location ?? bookData?.bookDoc?.sections?.[readingContext.sectionIndex]?.cfi;
+      if (!cfi) return;
+      const note = buildAnswerNote({ bookHash, text, cfi });
+      if (!note) return;
+      const booknotes = getBookData(bookKey)?.config?.booknotes ?? [];
+      updateBooknotes(bookKey, [...booknotes, note]);
+    },
+    [bookData, bookHash, bookKey, getBookData, progress, readingContext, updateBooknotes],
+  );
+
   if (!aiSettings || !appService || !bookData?.bookDoc) return null;
 
   return (
@@ -541,6 +558,7 @@ const ReedyAgentAssistantBridge = ({ bookKey }: AIAssistantProps) => {
       aiSettings={aiSettings}
       readingContext={readingContext}
       onNavigateToCfi={handleNavigate}
+      onSaveAnswer={handleSaveAnswer}
     />
   );
 };

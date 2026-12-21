@@ -3252,5 +3252,6 @@
   "Reading the series digests...": "正在读取系列各书的摘要…",
   "No other book in this library belongs to the series yet.": "书库中还没有同一系列的其他书。",
   "(this book)": "（当前这本）",
-  "No digest yet.": "还没有摘要。"
+  "No digest yet.": "还没有摘要。",
+  "Save as note": "存为笔记"
 }
