@@ -9,6 +9,7 @@ import {
   MdKeyboardArrowRight,
   MdKeyboardDoubleArrowLeft,
   MdKeyboardDoubleArrowRight,
+  MdMenuBook,
   MdOutlinePause,
   MdPlayArrow,
   MdOutlineFileDownload,
@@ -107,6 +108,8 @@ type TTSPlayerSheetProps = {
   // recording and moves by audiobook chapter instead of by sentence and
   // paragraph.
   audioTransport: boolean;
+  // A PDF: the large step moves by page.
+  stepsByPage?: boolean;
   timeoutOption: number;
   timeoutTimestamp: number;
   chapterRemainingSec: number | null;
@@ -165,6 +168,7 @@ const TTSPlayerSheet = ({
   isPlaying,
   hasTimeline,
   audioTransport,
+  stepsByPage,
   timeoutOption,
   timeoutTimestamp,
   chapterRemainingSec,
@@ -484,19 +488,23 @@ const TTSPlayerSheet = ({
   // Desktop hides the drag handle and has no swipe-to-dismiss, so the main
   // view floats the standard dialog close pill over its top-right corner.
   // Transport labels by step size: sentence and paragraph for speech, time
-  // skip and audiobook chapter for a paired recording.
+  // skip and audiobook chapter for a paired recording, page for a PDF.
   const prevLargeLabel = skipInterval
     ? _('Back {{count}} Seconds', { count: skipInterval })
     : audioTransport
       ? _('Previous Chapter')
-      : _('Previous Paragraph');
+      : stepsByPage
+        ? _('Previous Page')
+        : _('Previous Paragraph');
   const prevSmallLabel = audioTransport ? _('Back 15 Seconds') : _('Previous Sentence');
   const nextSmallLabel = audioTransport ? _('Forward 30 Seconds') : _('Next Sentence');
   const nextLargeLabel = skipInterval
     ? _('Forward {{count}} Seconds', { count: skipInterval })
     : audioTransport
       ? _('Next Chapter')
-      : _('Next Paragraph');
+      : stepsByPage
+        ? _('Next Page')
+        : _('Next Paragraph');
   const loopLabel =
     loopState === 'off'
       ? _('Set Repeat Start (A)')
@@ -599,7 +607,17 @@ const TTSPlayerSheet = ({
                 'not-eink:shadow-lg eink-bordered w-auto shrink-0 rounded-xl object-cover',
                 showLyrics ? 'h-12' : 'h-32',
               )}
-            />
+            >
+              {/* A book with no cover (an imported TXT) keeps the cover's place. */}
+              <div
+                className={clsx(
+                  'eink-bordered bg-base-200 text-base-content/40 flex aspect-[2/3] shrink-0 items-center justify-center rounded-xl',
+                  showLyrics ? 'h-12' : 'h-32',
+                )}
+              >
+                <MdMenuBook size={showLyrics ? iconSize18 : iconSize32} />
+              </div>
+            </BookCoverImage>
             <div
               className={clsx(
                 'flex min-w-0 flex-col gap-0.5',

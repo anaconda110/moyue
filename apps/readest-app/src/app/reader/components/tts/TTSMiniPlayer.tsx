@@ -8,6 +8,7 @@ import {
   MdKeyboardArrowUp,
   MdKeyboardDoubleArrowLeft,
   MdKeyboardDoubleArrowRight,
+  MdMenuBook,
   MdOutlinePause,
   MdPauseCircleFilled,
   MdPlayArrow,
@@ -98,6 +99,8 @@ type TTSMiniPlayerProps = {
   // by audiobook chapter, with the glyphs and labels of an audio player
   // (#5863).
   audioTransport: boolean;
+  // A PDF: the large step moves by page.
+  stepsByPage?: boolean;
   timeoutTimestamp: number;
   chapterRemainingSec: number | null;
   gridInsets: Insets;
@@ -135,6 +138,7 @@ const TTSMiniPlayer = ({
   visible,
   hasTimeline,
   audioTransport,
+  stepsByPage,
   timeoutTimestamp,
   chapterRemainingSec,
   gridInsets,
@@ -163,7 +167,8 @@ const TTSMiniPlayer = ({
   const iconSize28 = useResponsiveSize(28);
   const iconSize40 = useResponsiveSize(40);
 
-  const book = useBookData(bookKey)?.book;
+  const bookData = useBookData(bookKey);
+  const book = bookData?.book;
   const sectionLabel = progress?.sectionLabel;
 
   // Stack above whatever occupies the bottom edge: the bottom bar (or its
@@ -217,6 +222,7 @@ const TTSMiniPlayer = ({
         usesMobileBar,
         panelTopOffset,
         paragraphBarOffset,
+        isFixedLayout: bookData?.isFixedLayout,
       })
     : 16;
   const playerStyle = viewSettings?.ttsPlayerStyle ?? 'full';
@@ -331,7 +337,11 @@ const TTSMiniPlayer = ({
               aria-label={_('Open Read Aloud player')}
               className='flex min-w-0 flex-1 cursor-pointer items-center gap-2'
             >
-              <BookCoverImage book={book} className='h-10 w-10 shrink-0 rounded-lg object-cover' />
+              <BookCoverImage book={book} className='h-10 w-10 shrink-0 rounded-lg object-cover'>
+                <div className='eink-bordered bg-base-200 text-base-content/40 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg'>
+                  <MdMenuBook size={iconSize20} />
+                </div>
+              </BookCoverImage>
               <div className='flex min-w-0 flex-col'>
                 <span className='truncate text-sm'>{book?.title ?? ''}</span>
                 {(sectionLabel || timeLabel) && (
@@ -447,7 +457,9 @@ const TTSMiniPlayer = ({
                   ? _('Back {{count}} Seconds', { count: skipInterval })
                   : audioTransport
                     ? _('Previous Chapter')
-                    : _('Previous Paragraph')
+                    : stepsByPage
+                      ? _('Previous Page')
+                      : _('Previous Paragraph')
               }
               onClick={() => (skipInterval ? onSeekRelative(-skipInterval) : onBackward(false))}
             >
@@ -512,7 +524,9 @@ const TTSMiniPlayer = ({
                   ? _('Forward {{count}} Seconds', { count: skipInterval })
                   : audioTransport
                     ? _('Next Chapter')
-                    : _('Next Paragraph')
+                    : stepsByPage
+                      ? _('Next Page')
+                      : _('Next Paragraph')
               }
               onClick={() => (skipInterval ? onSeekRelative(skipInterval) : onForward(false))}
             >

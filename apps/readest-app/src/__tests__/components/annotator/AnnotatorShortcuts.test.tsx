@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   view: null as unknown,
   writeTextToClipboard: vi.fn(),
   isFixedLayout: false,
+  foliate: {} as Record<string, (event: Event) => void>,
+  sizeCalls: 0,
 }));
 
 const settings = {
@@ -47,7 +49,11 @@ vi.mock('@/hooks/useTranslation', () => ({
 }));
 
 vi.mock('@/hooks/useResponsiveSize', () => ({
-  useResponsiveSize: (value: number) => value,
+  // called on every Annotator render: counts them
+  useResponsiveSize: (value: number) => {
+    h.sizeCalls++;
+    return value;
+  },
 }));
 
 vi.mock('@/store/settingsStore', () => ({
@@ -148,11 +154,15 @@ vi.mock('@/app/reader/hooks/useNotesSync', () => ({ useNotesSync: () => {} }));
 vi.mock('@/app/reader/hooks/useBookOrbitNotesSync', () => ({ useBookOrbitNotesSync: () => {} }));
 vi.mock('@/app/reader/hooks/useGrimmoryNotesSync', () => ({ useGrimmoryNotesSync: () => {} }));
 vi.mock('@/app/reader/hooks/useReadwiseSync', () => ({ useReadwiseSync: () => {} }));
-vi.mock('@/app/reader/hooks/useHardcoverSync', () => ({ useHardcoverSync: () => {} }));
+vi.mock('@/app/reader/hooks/useHardcoverSync', () => ({ useHardcoverSync: () => ({}) }));
 vi.mock('@/app/reader/hooks/usePageboundSync', () => ({ usePageboundSync: () => {} }));
 vi.mock('@/app/reader/hooks/useNeoDBSync', () => ({ useNeoDBSync: () => {} }));
 vi.mock('@/app/reader/hooks/useNotionSync', () => ({ useNotionSync: () => {} }));
-vi.mock('@/app/reader/hooks/useFoliateEvents', () => ({ useFoliateEvents: () => {} }));
+vi.mock('@/app/reader/hooks/useFoliateEvents', () => ({
+  useFoliateEvents: (_view: unknown, handlers: Record<string, (event: Event) => void>) => {
+    h.foliate = handlers;
+  },
+}));
 vi.mock('@/app/reader/hooks/useRendererInputListeners', () => ({
   useRendererInputListeners: () => {},
 }));
@@ -441,5 +451,48 @@ describe('Annotator popup shortcuts', () => {
     const [excerpt] = h.config.booknotes as { id: string; updatedAt: number }[];
     expect(excerpt!.id).toBe('ex-1');
     expect(excerpt!.updatedAt).toBeGreaterThan(ahead);
+  });
+
+  // An excerpt can carry a note written in Grimmory; copying the same passage
+  // again must not wipe it (#8647).
+  test('keeps the note of an excerpt copied again', async () => {
+    h.viewSettings.copyToNotebook = true;
+    h.config.booknotes = [
+      {
+        id: 'ex-1',
+        type: 'excerpt',
+        cfi: 'epubcfi(/6/2!/4/2)',
+        note: 'written in Grimmory',
+        text: 'selected text',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    render(<Annotator bookKey='book-1' contentInsets={{ top: 0, right: 0, bottom: 0, left: 0 }} />);
+    await selectPopupText('epubcfi(/6/2!/4/2)');
+
+    act(() => {
+      h.actions?.['onCopySelection']?.();
+    });
+
+    expect(h.config.booknotes).toEqual([
+      expect.objectContaining({ id: 'ex-1', note: 'written in Grimmory' }),
+    ]);
+  });
+});
+
+describe('Annotator page turn', () => {
+  afterEach(() => cleanup());
+
+  // Every page turn dismisses the popups. With none open that must change nothing: an
+  // Annotator re-render re-renders the reader under it, costly on slow devices.
+  test('a page turn with no popup open does not re-render', () => {
+    render(<Annotator bookKey='book-1' contentInsets={{ top: 0, right: 0, bottom: 0, left: 0 }} />);
+    const relocate = (cfi: string) =>
+      act(() => h.foliate['onRelocate']!(new CustomEvent('relocate', { detail: { cfi } })));
+    relocate('epubcfi(/6/2!/4/2)');
+    const before = h.sizeCalls;
+    relocate('epubcfi(/6/2!/4/8)');
+    expect(h.sizeCalls).toBe(before);
   });
 });

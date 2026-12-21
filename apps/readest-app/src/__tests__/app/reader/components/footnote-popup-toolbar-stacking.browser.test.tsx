@@ -54,6 +54,7 @@ vi.mock('@/app/reader/utils/footnoteHeuristics', () => ({
   linksToDeclaredNote: () => false,
   isLinkTargetVisible: () => true,
 }));
+vi.mock('@/app/reader/utils/transientHighlight', () => ({ showTransientHighlight: () => {} }));
 vi.mock('@/app/reader/utils/annotatorUtil', () => ({
   drawAnnotationOverlay: () => {},
   getHighlightColorLabel: (color: string) => color,
@@ -93,6 +94,8 @@ vi.mock('@/utils/event', () => ({
       if (name === 'footnote-popup') h.dispatchFootnote = (detail) => cb({ detail } as CustomEvent);
     },
     off: () => {},
+    onSync: () => {},
+    offSync: () => {},
     dispatch: () => {},
   },
 }));

@@ -81,6 +81,7 @@ export interface FileSystem {
   ): Promise<void>;
   removeFile(path: string, base: BaseDir): Promise<void>;
   readDir(path: string, base: BaseDir, extensions?: string[]): Promise<FileItem[]>;
+  findFileByExtension?(path: string, base: BaseDir, extension: string): Promise<string | undefined>;
   createDir(path: string, base: BaseDir, recursive?: boolean): Promise<void>;
   removeDir(path: string, base: BaseDir, recursive?: boolean): Promise<void>;
   exists(path: string, base: BaseDir): Promise<boolean>;
@@ -140,12 +141,16 @@ export interface AppService {
   canCustomizeRootDir: boolean;
   canReadExternalDir: boolean;
   supportsCoverThumbnailOptimization: boolean;
+  /** A cover shows as its thumbnail only, never at full size (Readest Lite). */
+  coverThumbnailsOnly: boolean;
   supportsCanvasContext2DFilter: boolean;
   supportsViewTransitionsAPI: boolean;
   supportsViewTransitionGroup: boolean;
   distChannel: DistChannel;
   storefrontRegionCode: string | null;
   isOnlineCatalogsAccessible: boolean;
+  /** False when the runtime has no browser to open a link or a provider's sign-in page in. */
+  isBrowserSupported: boolean;
 
   /**
    * The configured library root when it turned out to be unreachable this
@@ -267,6 +272,9 @@ export interface AppService {
   saveBookConfig(book: Book, config: BookConfig, settings?: SystemSettings): Promise<void>;
   loadBookNav(book: Book): Promise<BookNav | null>;
   saveBookNav(book: Book, nav: BookNav): Promise<void>;
+  getBookFileStamp(book: Book): Promise<string | null>;
+  loadBookCache(book: Book, name: string, fileStamp: string): Promise<string | null>;
+  saveBookCache(book: Book, name: string, data: string, fileStamp: string): Promise<void>;
   loadBookContent(book: Book): Promise<BookContent>;
   resolveNativeBookFilePath(book: Book): Promise<string | null>;
   loadFeeds(): Promise<RssFeed[]>;
