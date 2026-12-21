@@ -10,6 +10,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { useBookData } from '@/store/bookDataStore';
 import { useAIChatStore } from '@/store/aiChatStore';
 import { useNotebookStore } from '@/store/notebookStore';
+import { syncBookAIData } from '@/services/ai/sync';
 import type { AIConversation } from '@/services/ai/types';
 import { useEnv } from '@/context/EnvContext';
 
@@ -44,6 +45,15 @@ const ChatHistoryView: React.FC<ChatHistoryViewProps> = ({ bookKey }) => {
       loadConversations(bookHash);
     }
   }, [bookHash, loadConversations]);
+
+  // Chats sync through Book Data like the rest of the book's AI data: take in
+  // the other devices' when the history opens, then show what came.
+  useEffect(() => {
+    if (!bookHash) return;
+    void syncBookAIData(bookKey).then((taken) => {
+      if (taken) void loadConversations(bookHash, { reload: true });
+    });
+  }, [bookHash, bookKey, loadConversations]);
 
   const handleSelectConversation = useCallback(
     async (conversation: AIConversation) => {

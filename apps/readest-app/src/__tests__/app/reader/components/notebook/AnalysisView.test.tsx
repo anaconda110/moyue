@@ -45,6 +45,13 @@ const h = vi.hoisted(() => ({
   ),
 }));
 
+// The panel syncs the book's AI data through Book Data when it opens; that
+// path needs a signed-in session and a provider, neither of which is here.
+vi.mock('@/services/ai/sync', () => ({ syncBookAIData: async () => false }));
+vi.mock('@/services/sync/bookData/destinationsFor', () => ({
+  hasBookDataDestination: () => false,
+}));
+
 vi.mock('@/store/settingsStore', () => ({
   useSettingsStore: () => ({ settings: h.settings }),
 }));

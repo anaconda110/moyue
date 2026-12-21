@@ -13,7 +13,7 @@ import { aiLogger } from '../logger';
 const lunr = require('lunr') as typeof import('lunr');
 
 const DB_NAME = 'readest-ai';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 const CHUNKS_STORE = 'chunks';
 const META_STORE = 'bookMeta';
 const BM25_STORE = 'bm25Indices';
@@ -21,6 +21,7 @@ const CONVERSATIONS_STORE = 'conversations';
 const MESSAGES_STORE = 'messages';
 const ANALYSIS_REPORTS_STORE = 'analysisReports';
 const DIGESTS_STORE = 'digests';
+const TOMBSTONES_STORE = 'tombstones';
 
 /**
  * What a backup keeps of the AI data: the parts that cost model calls. The
@@ -33,6 +34,18 @@ export interface AIDataArchive {
   reports: AIAnalysisReport[];
   conversations: AIConversation[];
   messages: AIMessage[];
+}
+
+/**
+ * A record deleted here, kept so its deletion can reach the other devices a
+ * book's AI data syncs to. Deletions never travel as a missing file, so
+ * without it another device's copy would come straight back.
+ */
+export interface AITombstone {
+  /** The id of the deleted digest, report or conversation. */
+  id: string;
+  bookHash: string;
+  deletedAt: number;
 }
 
 function cosineSimilarity(a: number[], b: number[]): number {
@@ -129,6 +142,12 @@ class AIStore {
         if (!db.objectStoreNames.contains(DIGESTS_STORE)) {
           const digestStore = db.createObjectStore(DIGESTS_STORE, { keyPath: 'id' });
           digestStore.createIndex('bookHash', 'bookHash', { unique: false });
+        }
+
+        // v6: deletions to carry to the devices a book's AI data syncs to
+        if (!db.objectStoreNames.contains(TOMBSTONES_STORE)) {
+          const tombstoneStore = db.createObjectStore(TOMBSTONES_STORE, { keyPath: 'id' });
+          tombstoneStore.createIndex('bookHash', 'bookHash', { unique: false });
         }
       };
     });
@@ -373,6 +392,40 @@ class AIStore {
     });
   }
 
+  /** Note a record's deletion in `tx`, so a sync can carry it elsewhere. */
+  private recordDeletion(tx: IDBTransaction, id: string, bookHash: string): void {
+    const tombstone: AITombstone = { id, bookHash, deletedAt: Date.now() };
+    tx.objectStore(TOMBSTONES_STORE).put(tombstone);
+  }
+
+  /** The book's deletions, for a sync to carry to its other devices. */
+  async getTombstones(bookHash: string): Promise<AITombstone[]> {
+    const db = await this.openDB();
+    return new Promise((resolve, reject) => {
+      const req = db
+        .transaction(TOMBSTONES_STORE, 'readonly')
+        .objectStore(TOMBSTONES_STORE)
+        .index('bookHash')
+        .getAll(bookHash);
+      req.onsuccess = () => resolve(req.result as AITombstone[]);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  /**
+   * Record a deletion that came from another device, at the time that device
+   * deleted it: a record made after it still wins.
+   */
+  async saveTombstone(tombstone: AITombstone): Promise<void> {
+    const db = await this.openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(TOMBSTONES_STORE, 'readwrite');
+      tx.objectStore(TOMBSTONES_STORE).put(tombstone);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
   // conversation persistence methods
 
   async saveConversation(conversation: AIConversation): Promise<void> {
@@ -416,10 +469,19 @@ class AIStore {
   async deleteConversation(id: string): Promise<void> {
     const db = await this.openDB();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction([CONVERSATIONS_STORE, MESSAGES_STORE], 'readwrite');
+      const tx = db.transaction(
+        [CONVERSATIONS_STORE, MESSAGES_STORE, TOMBSTONES_STORE],
+        'readwrite',
+      );
 
       // delete conversation
-      tx.objectStore(CONVERSATIONS_STORE).delete(id);
+      const conversations = tx.objectStore(CONVERSATIONS_STORE);
+      const existing = conversations.get(id);
+      existing.onsuccess = () => {
+        const conversation = existing.result as AIConversation | undefined;
+        conversations.delete(id);
+        if (conversation) this.recordDeletion(tx, conversation.id, conversation.bookHash);
+      };
 
       // delete all messages for this conversation
       const cursor = tx.objectStore(MESSAGES_STORE).index('conversationId').openCursor(id);
@@ -638,8 +700,14 @@ class AIStore {
   async deleteAnalysisReport(id: string): Promise<void> {
     const db = await this.openDB();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(ANALYSIS_REPORTS_STORE, 'readwrite');
-      tx.objectStore(ANALYSIS_REPORTS_STORE).delete(id);
+      const tx = db.transaction([ANALYSIS_REPORTS_STORE, TOMBSTONES_STORE], 'readwrite');
+      const store = tx.objectStore(ANALYSIS_REPORTS_STORE);
+      const existing = store.get(id);
+      existing.onsuccess = () => {
+        const report = existing.result as AIAnalysisReport | undefined;
+        store.delete(id);
+        if (report) this.recordDeletion(tx, report.id, report.bookHash);
+      };
       tx.oncomplete = () => {
         this.analysisReportCache.delete(id);
         resolve();
@@ -703,8 +771,14 @@ class AIStore {
   async deleteDigest(id: string): Promise<void> {
     const db = await this.openDB();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(DIGESTS_STORE, 'readwrite');
-      tx.objectStore(DIGESTS_STORE).delete(id);
+      const tx = db.transaction([DIGESTS_STORE, TOMBSTONES_STORE], 'readwrite');
+      const store = tx.objectStore(DIGESTS_STORE);
+      const existing = store.get(id);
+      existing.onsuccess = () => {
+        const record = existing.result as DigestRecord | undefined;
+        store.delete(id);
+        if (record) this.recordDeletion(tx, record.id, record.bookHash);
+      };
       tx.oncomplete = () => {
         this.digestCache.delete(id);
         resolve();
