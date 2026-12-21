@@ -35,6 +35,7 @@ import type { ReadingContextSnapshot } from '@/services/reedy/tools/builtins/typ
 import { Button } from '@/components/ui/button';
 import { Loader2Icon, BookOpenIcon } from 'lucide-react';
 import { Thread } from '@/components/assistant/Thread';
+import ChatModelMenu from './ChatModelMenu';
 
 // Helper function to convert AIMessage array to ExportedMessageRepository format
 // Each message needs to be wrapped with { message, parentId } structure
@@ -195,19 +196,24 @@ const AIAssistantChat = ({
   }, [scopedConversationId, scopedMessages, addMessage]);
 
   return (
-    <AIAssistantWithRuntime
-      adapter={adapter}
-      historyAdapter={historyAdapter}
-      onResetIndex={onResetIndex}
-      isLoadingHistory={scopedLoadingHistory}
-      // A saved chat with no messages yet shows the empty state and its message box.
-      hasActiveConversation={
-        !!scopedConversationId && (scopedMessages.length > 0 || scopedLoadingHistory)
-      }
-      sourceStore={sourceStore}
-      currentTurnId={currentTurnId}
-      onSourceClick={onSourceClick}
-    />
+    <div className='flex h-full min-h-0 flex-col'>
+      <ChatModelMenu aiSettings={aiSettings} />
+      <div className='min-h-0 flex-1'>
+        <AIAssistantWithRuntime
+          adapter={adapter}
+          historyAdapter={historyAdapter}
+          onResetIndex={onResetIndex}
+          isLoadingHistory={scopedLoadingHistory}
+          // A saved chat with no messages yet shows the empty state and its message box.
+          hasActiveConversation={
+            !!scopedConversationId && (scopedMessages.length > 0 || scopedLoadingHistory)
+          }
+          sourceStore={sourceStore}
+          currentTurnId={currentTurnId}
+          onSourceClick={onSourceClick}
+        />
+      </div>
+    </div>
   );
 };
 
