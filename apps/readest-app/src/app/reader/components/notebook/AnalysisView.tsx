@@ -48,6 +48,7 @@ import { writeTextToClipboard } from '@/utils/clipboard';
 import { AnalysisDigest } from './AnalysisDigest';
 import { AnalysisSearch } from './AnalysisSearch';
 import { jumpToText } from './jumpToPassage';
+import { LocalOnlyBadge } from './LocalOnlyBadge';
 import { SeriesBible } from './SeriesBible';
 
 interface AnalysisViewProps {
@@ -302,9 +303,12 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
         </div>
 
         <div className='mt-2 flex items-center justify-between gap-2'>
-          <h2 className='text-base-content min-w-0 truncate text-sm font-medium' title={scopeTitle}>
-            {scopeTitle}
-          </h2>
+          <div className='flex min-w-0 items-center gap-2'>
+            <h2 className='text-base-content truncate text-sm font-medium' title={scopeTitle}>
+              {scopeTitle}
+            </h2>
+            <LocalOnlyBadge />
+          </div>
           <div className='flex shrink-0 items-center gap-1'>
             {aiEnabled && busy ? (
               <Button

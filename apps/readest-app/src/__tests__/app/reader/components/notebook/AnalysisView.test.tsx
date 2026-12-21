@@ -200,6 +200,8 @@ describe('AnalysisView', () => {
     );
     expect(screen.getByText('No analysis yet')).toBeTruthy();
     expect(screen.getByText('Chapter Four')).toBeTruthy();
+    // The AI data in this panel is local-only until sync carries it.
+    expect(screen.getByText('This device')).toBeTruthy();
     expect(h.loadReports).toHaveBeenCalledWith(BOOK_HASH, {
       bookTitle: 'Test Book',
       authorName: 'Test Author',
