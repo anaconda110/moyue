@@ -22,6 +22,19 @@ const MESSAGES_STORE = 'messages';
 const ANALYSIS_REPORTS_STORE = 'analysisReports';
 const DIGESTS_STORE = 'digests';
 
+/**
+ * What a backup keeps of the AI data: the parts that cost model calls. The
+ * retrieval index (chunks, BM25, metadata) is left out — it can be rebuilt
+ * from the book, and it dwarfs everything here.
+ */
+export interface AIDataArchive {
+  version: 1;
+  digests: DigestRecord[];
+  reports: AIAnalysisReport[];
+  conversations: AIConversation[];
+  messages: AIMessage[];
+}
+
 function cosineSimilarity(a: number[], b: number[]): number {
   if (a.length !== b.length) return 0;
   let dot = 0,
@@ -717,6 +730,55 @@ class AIStore {
       };
       tx.onerror = () => {
         aiLogger.store.error('clearDigests', tx.error?.message || 'TX error');
+        reject(tx.error);
+      };
+    });
+  }
+
+  /** Every stored digest, report, conversation and message, for a backup. */
+  async exportAll(): Promise<AIDataArchive> {
+    const db = await this.openDB();
+    const readAll = <T>(storeName: string): Promise<T[]> =>
+      new Promise((resolve, reject) => {
+        const req = db.transaction(storeName, 'readonly').objectStore(storeName).getAll();
+        req.onsuccess = () => resolve(req.result as T[]);
+        req.onerror = () => reject(req.error);
+      });
+
+    const [digests, reports, conversations, messages] = await Promise.all([
+      readAll<DigestRecord>(DIGESTS_STORE),
+      readAll<AIAnalysisReport>(ANALYSIS_REPORTS_STORE),
+      readAll<AIConversation>(CONVERSATIONS_STORE),
+      readAll<AIMessage>(MESSAGES_STORE),
+    ]);
+
+    return { version: 1, digests, reports, conversations, messages };
+  }
+
+  /** Write an archive back. Records are replaced by id, so restoring twice is safe. */
+  async importAll(archive: AIDataArchive): Promise<void> {
+    const db = await this.openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(
+        [DIGESTS_STORE, ANALYSIS_REPORTS_STORE, CONVERSATIONS_STORE, MESSAGES_STORE],
+        'readwrite',
+      );
+      for (const digest of archive.digests) tx.objectStore(DIGESTS_STORE).put(digest);
+      for (const report of archive.reports) tx.objectStore(ANALYSIS_REPORTS_STORE).put(report);
+      for (const conversation of archive.conversations) {
+        tx.objectStore(CONVERSATIONS_STORE).put(conversation);
+      }
+      for (const message of archive.messages) tx.objectStore(MESSAGES_STORE).put(message);
+      tx.oncomplete = () => {
+        for (const digest of archive.digests) this.digestCache.delete(digest.id);
+        for (const report of archive.reports) this.analysisReportCache.delete(report.id);
+        for (const conversation of archive.conversations) {
+          this.conversationCache.delete(conversation.bookHash);
+        }
+        resolve();
+      };
+      tx.onerror = () => {
+        aiLogger.store.error('importAll', tx.error?.message || 'TX error');
         reject(tx.error);
       };
     });

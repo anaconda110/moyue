@@ -20,6 +20,7 @@ import {
   writeVocabularyFile,
 } from '@/services/vocabulary/persistence';
 import { useVocabularyStore } from '@/store/vocabularyStore';
+import { aiStore, type AIDataArchive } from '@/services/ai/storage/aiStore';
 import { hasCustomHeaders } from '@/utils/customHeaders';
 
 /** Book file extensions for identifying book files in backup directories. */
@@ -35,6 +36,9 @@ export const SETTINGS_BACKUP_FILENAME = 'settings.json';
 
 /** Root-level zip entry name for the reading statistics (#6488). */
 export const STATISTICS_BACKUP_FILENAME = 'statistics.json';
+
+/** Root-level zip entry name for the AI digests, reports and chat history. */
+export const AI_DATA_BACKUP_FILENAME = 'ai-data.json';
 
 /**
  * Options controlling what a backup zip includes.
@@ -528,6 +532,18 @@ async function collectBackupEntries(
     console.warn('Skipping vocabulary backup:', error);
   }
 
+  // The digests, analysis reports and chat history cost model calls and
+  // cannot be rebuilt from the book. The retrieval index is left out: it can
+  // be rebuilt, and it dwarfs everything else here.
+  try {
+    const aiData = await aiStore.exportAll();
+    if (aiData.digests.length || aiData.reports.length || aiData.conversations.length) {
+      texts.push({ name: AI_DATA_BACKUP_FILENAME, content: JSON.stringify(aiData) });
+    }
+  } catch (error) {
+    console.warn('Skipping AI data backup:', error);
+  }
+
   // Add the files of every live library book. Only a book's own `<hash>/`
   // dir is exported: the Books/ tree also holds root-level library metadata
   // and dirs no live row references — a soft-deleted book whose file
@@ -978,6 +994,19 @@ export async function restoreFromBackupZip(
       }
     } catch (error) {
       console.warn('Failed to restore vocabulary from backup:', error);
+    }
+  }
+
+  // Put back the AI data the backup carried. Records are replaced by id, so
+  // restoring the same archive twice leaves one copy of each.
+  const aiDataEntry = fileEntries.find((e) => e.filename === AI_DATA_BACKUP_FILENAME);
+  if (aiDataEntry) {
+    try {
+      const data = await aiDataEntry.getData!(new Uint8ArrayWriter());
+      const archive: AIDataArchive = JSON.parse(new TextDecoder().decode(data));
+      await aiStore.importAll(archive);
+    } catch (error) {
+      console.warn('Failed to restore AI data from backup:', error);
     }
   }
 
