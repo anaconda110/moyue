@@ -3,7 +3,13 @@ import React, { useEffect, useState } from 'react';
 import { PiUserCircle, PiUserCircleCheck, PiGear, PiChartBar, PiCardsThree } from 'react-icons/pi';
 import { PiSun, PiMoon } from 'react-icons/pi';
 import { TbSunMoon } from 'react-icons/tb';
-import { MdCloudSync, MdSync, MdSyncProblem, MdOutlineSensors } from 'react-icons/md';
+import {
+  MdAutoAwesome,
+  MdCloudSync,
+  MdSync,
+  MdSyncProblem,
+  MdOutlineSensors,
+} from 'react-icons/md';
 
 import { useAppRouter } from '@/hooks/useAppRouter';
 import { isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
@@ -19,6 +25,7 @@ import { useQuotaStats } from '@/hooks/useQuotaStats';
 import { useAICredits } from '@/hooks/useAICredits';
 import { useUserActions } from '@/hooks/useUserActions';
 import { useLibraryStore } from '@/store/libraryStore';
+import { useLibraryAiStore } from '@/store/libraryAiStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useCloudSyncStatus } from '@/hooks/useCloudSyncStatus';
@@ -100,9 +107,27 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
   };
   const { isSyncing, setLibrary } = useLibraryStore();
   const { stats, hasActiveTransfers, setIsTransferQueueOpen } = useTransferQueue();
+  const aiActiveJobs = useLibraryAiStore(
+    (state) =>
+      Object.values(state.jobs).filter(
+        (job) => job.status === 'queued' || job.status === 'indexing' || job.status === 'digesting',
+      ).length,
+  );
+  const aiFailedJobs = useLibraryAiStore(
+    (state) => Object.values(state.jobs).filter((job) => job.status === 'failed').length,
+  );
+  const aiCompletedJobs = useLibraryAiStore(
+    (state) => Object.values(state.jobs).filter((job) => job.status === 'complete').length,
+  );
+  const setAiPanelOpen = useLibraryAiStore((state) => state.setPanelOpen);
 
   const openTransferQueue = () => {
     setIsTransferQueueOpen(true);
+    setIsDropdownOpen?.(false);
+  };
+
+  const openAiBatchQueue = () => {
+    setAiPanelOpen(true);
     setIsDropdownOpen?.(false);
   };
 
@@ -381,6 +406,20 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
               : ''
         }
         onClick={openTransferQueue}
+      />
+      <MenuItem
+        label={_('AI Processing')}
+        Icon={MdAutoAwesome}
+        description={
+          aiActiveJobs > 0
+            ? _('{{count}} processing', { count: aiActiveJobs })
+            : aiFailedJobs > 0
+              ? _('{{count}} failed', { count: aiFailedJobs })
+              : aiCompletedJobs > 0
+                ? _('{{count}} processed', { count: aiCompletedJobs })
+                : ''
+        }
+        onClick={openAiBatchQueue}
       />
       {isTauriAppPlatform() && (
         <MenuItem

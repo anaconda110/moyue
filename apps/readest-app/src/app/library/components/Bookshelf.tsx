@@ -15,6 +15,7 @@ import { useAutoFocus } from '@/hooks/useAutoFocus';
 import { useSettingsStore } from '@/store/settingsStore';
 import { isAbsBookOrphaned, useABSServerStore } from '@/store/absServerStore';
 import { useLibraryStore } from '@/store/libraryStore';
+import { useLibraryAiStore } from '@/store/libraryAiStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useMedianPageDurationsSecs } from '@/hooks/useMedianPageDurationSecs';
 import { useBookshelfDate } from '@/hooks/useBookshelfDate';
@@ -68,6 +69,8 @@ import type { BookshelfDefinition } from '@/types/bookshelf';
 import { resolveBookshelfLayout, viewModeLayout } from '@/services/bookshelves/definitions';
 import BookshelfStream, { type ShelfSection } from './BookshelfStream';
 import { eventDispatcher } from '@/utils/event';
+import { isAudiobook } from '@/utils/audiobook';
+import { isFeedBook } from '@/services/rss/feedBookUrl';
 import { getLocalBookFilename } from '@/utils/book';
 import { MIMETYPES, EXTS } from '@/libs/document';
 import { makeSafeFilename } from '@/utils/misc';
@@ -1025,6 +1028,42 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     }
   };
 
+  const aiProcessEnabled = !!settings?.aiSettings?.enabled;
+
+  // Queue the selection for background AI processing. The selection may hold
+  // group ids, so expand it first, then drop rows the pipeline can never read
+  // (audiobooks, feeds, tombstones).
+  const processSelectedBooks = () => {
+    if (!aiProcessEnabled) {
+      eventDispatcher.dispatch('toast', {
+        type: 'error',
+        message: _('Enable the AI Assistant to process books'),
+      });
+      return;
+    }
+    const hashes = expandBookshelfSelection(getSelectedBooks(), sortedBookshelfItems);
+    const books = hashes
+      .map((hash) => libraryBooks.find((book) => book.hash === hash))
+      .filter(
+        (book): book is Book =>
+          !!book && !book.deletedAt && !isAudiobook(book) && !isFeedBook(book),
+      );
+    if (!books.length) {
+      eventDispatcher.dispatch('toast', {
+        type: 'info',
+        message: _('No books in the selection can be processed with AI'),
+      });
+      return;
+    }
+    handleSetSelectMode(false);
+    useLibraryAiStore.getState().enqueue(books);
+    eventDispatcher.dispatch('toast', {
+      type: 'info',
+      timeout: 2000,
+      message: _('Processing {{count}} book(s) with AI', { count: books.length }),
+    });
+  };
+
   const { openBook } = useOpenBook({ setLoading, handleBookDownload });
   const openSearchResult = useCallback(
     (book: Book, cfi: string) => openBook(book, cfi, { highlightSearchResult: true }),
@@ -1405,6 +1444,8 @@ const Bookshelf: React.FC<BookshelfProps> = ({
           onTag={tagSelectedBooks}
           onDetails={openBookDetails}
           onStatus={showStatusSelection}
+          onAiProcess={processSelectedBooks}
+          aiProcessEnabled={aiProcessEnabled}
           onDownload={downloadSelectedBooks}
           onSend={sendSelectedBook}
           onPack={handlePackSelectedBooks}
