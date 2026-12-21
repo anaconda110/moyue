@@ -11,6 +11,7 @@ import {
   importAiNovelReaderV2Reports,
   type AiNovelReaderV2ImportContext,
 } from '@/services/ai/import/aiNovelReaderV2';
+import { loadAiNovelReaderV2Dataset } from '@/services/ai/import/loadDataset';
 import { runDigestPipeline } from '@/services/ai/digest/pipeline';
 import { bookDigestId } from '@/services/ai/digest/types';
 import {
@@ -176,7 +177,8 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
     try {
       if (importContext) {
         try {
-          await importAiNovelReaderV2Reports({ bookHash, ...importContext });
+          const dataset = await loadAiNovelReaderV2Dataset(bookHash);
+          await importAiNovelReaderV2Reports({ bookHash, ...importContext }, { dataset });
         } catch {
           // A failed one-time import must not hide reports already in storage.
         }
