@@ -42,8 +42,12 @@ const EntityCard: React.FC<{
   onToggle: (entity: XRayEntity, open: boolean) => void;
   onSelect: (entity: XRayEntity) => void;
   onHide?: (entity: XRayEntity) => void;
-}> = ({ bookKey, xray, entity, isOpen, label, onToggle, onSelect, onHide }) => {
+  /** Give an entity another name, or null to go back to the X-Ray's. */
+  onRename?: (entity: XRayEntity, name: string | null) => void;
+}> = ({ bookKey, xray, entity, isOpen, label, onToggle, onSelect, onHide, onRename }) => {
   const _ = useTranslation();
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState('');
   return (
     <details
       open={isOpen}
@@ -90,15 +94,56 @@ const EntityCard: React.FC<{
             ))}
           </ul>
           <XRayMentionList bookKey={bookKey} names={[entity.name, ...entity.aliases]} />
-          {onHide && (
-            <button
-              type='button'
-              onClick={() => onHide(entity)}
-              className='text-base-content/45 hover:text-base-content text-[11px] underline'
-            >
-              {_('Hide this entry')}
-            </button>
-          )}
+          <div className='flex flex-wrap items-center gap-3'>
+            {onRename &&
+              (renaming ? (
+                <form
+                  className='flex items-center gap-1'
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    onRename(entity, draft.trim() || null);
+                    setRenaming(false);
+                  }}
+                >
+                  <input
+                    value={draft}
+                    onChange={(event) => setDraft(event.target.value)}
+                    aria-label={_('Name')}
+                    className='input input-sm eink-bordered border-base-content/20 w-32'
+                  />
+                  <button type='submit' className='text-primary text-[11px] underline'>
+                    {_('Save')}
+                  </button>
+                  <button
+                    type='button'
+                    onClick={() => setRenaming(false)}
+                    className='text-base-content/45 text-[11px] underline'
+                  >
+                    {_('Cancel')}
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type='button'
+                  onClick={() => {
+                    setDraft(label ?? entity.name);
+                    setRenaming(true);
+                  }}
+                  className='text-base-content/45 hover:text-base-content text-[11px] underline'
+                >
+                  {_('Rename')}
+                </button>
+              ))}
+            {onHide && (
+              <button
+                type='button'
+                onClick={() => onHide(entity)}
+                className='text-base-content/45 hover:text-base-content text-[11px] underline'
+              >
+                {_('Hide this entry')}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </details>
@@ -146,6 +191,14 @@ const XRayView: React.FC<{ bookKey: string }> = ({ bookKey }) => {
   const [overlay, setOverlay] = useState(() => readOverlay(bookHash));
   const hideEntity = (entity: XRayEntity) => {
     const next = { ...overlay, hidden: [...overlay.hidden, entity.name] };
+    setOverlay(next);
+    writeOverlay(bookHash, next);
+  };
+  const renameEntity = (entity: XRayEntity, name: string | null) => {
+    const renamed = { ...overlay.renamed };
+    if (name) renamed[entity.name] = name;
+    else delete renamed[entity.name];
+    const next = { ...overlay, renamed };
     setOverlay(next);
     writeOverlay(bookHash, next);
   };
@@ -321,6 +374,7 @@ const XRayView: React.FC<{ bookKey: string }> = ({ bookKey }) => {
                       onToggle={toggle}
                       onSelect={select}
                       onHide={hideEntity}
+                      onRename={renameEntity}
                     />
                   ) : event ? (
                     <div className='border-base-content/20 border-s ps-3'>
