@@ -178,7 +178,12 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
       if (importContext) {
         try {
           const dataset = await loadAiNovelReaderV2Dataset(bookHash);
-          await importAiNovelReaderV2Reports({ bookHash, ...importContext }, { dataset });
+          const importArgs = { bookHash, ...importContext };
+          if (dataset) {
+            await importAiNovelReaderV2Reports(importArgs, { dataset });
+          } else {
+            await importAiNovelReaderV2Reports(importArgs);
+          }
         } catch {
           // A failed one-time import must not hide reports already in storage.
         }
