@@ -999,6 +999,24 @@ describe('TTSController', () => {
       expect(String(getCFICalls[0]![1])).toBe('brave');
     });
 
+    test('a sentence whose audio has no words is not followed word by word', async () => {
+      await armWithSentence(makeSentenceRange());
+      expect(controller.followsWords).toBe(true);
+      // Its audio starts with no words.
+      controller.dispatchSpeakMark(
+        { offset: 0, name: '0', text: 'Hello', language: 'en' },
+        false,
+        false,
+      );
+      expect(controller.followsWords).toBe(false);
+
+      // The next sentence is marked before its audio is ready.
+      await armWithSentence(makeSentenceRange(), '1');
+      expect(controller.followsWords).toBe(true);
+      controller.setHighlightGranularity('sentence');
+      expect(controller.followsWords).toBe(false);
+    });
+
     test('reapplyCurrentHighlight re-draws the current word during word mode', async () => {
       await armWithSentence(makeSentenceRange());
       controller.prepareSpeakWords(['Hello', 'brave', 'world']);
@@ -1033,6 +1051,51 @@ describe('TTSController', () => {
       controller.reapplyCurrentHighlight();
 
       expect(addedKeys()).toEqual(['tts-sentence', 'tts-highlight']);
+    });
+
+    test('a page move while paused keeps the tint of a sentence with no word sounded', async () => {
+      // Paused after Next (mark only) and paused before the first word (words
+      // known): the tint marks the sentence, and a scroll must not turn it
+      // into a full-strength highlight.
+      for (const words of [null, ['Hello', 'brave', 'world']]) {
+        await armWithSentence(makeSentenceRange());
+        if (words) controller.prepareSpeakWords(words);
+        controller.state = 'paused';
+        getOverlayer().add.mockClear();
+
+        controller.reapplyCurrentHighlight();
+
+        expect(addedKeys()).toEqual(['tts-sentence']);
+      }
+    });
+
+    test('a page move after a switch to word mode leaves only the tint', async () => {
+      // The sentence was drawn in full in sentence mode; word mode marks a
+      // sentence with no word lit by the tint alone, paused or playing.
+      for (const state of ['paused', 'playing'] as const) {
+        controller.setHighlightGranularity('sentence');
+        await armWithSentence(makeSentenceRange());
+        controller.setHighlightGranularity('word');
+        controller.state = state;
+        getOverlayer().add.mockClear();
+        getOverlayer().remove.mockClear();
+
+        controller.reapplyCurrentHighlight();
+
+        expect(addedKeys()).toEqual(['tts-sentence']);
+        expect(getOverlayer().remove).toHaveBeenCalledWith('tts-highlight');
+      }
+    });
+
+    test('a page move while paused on e-ink draws the sentence that has no tint', async () => {
+      controller.sentenceTint = false;
+      await armWithSentence(makeSentenceRange());
+      controller.state = 'paused';
+      getOverlayer().add.mockClear();
+
+      controller.reapplyCurrentHighlight();
+
+      expect(addedKeys()).toEqual(['tts-highlight']);
     });
 
     test('dispatchSpeakWord emits tts-highlight-word for word-level page following', async () => {
@@ -2071,6 +2134,392 @@ describe('TTSController', () => {
       const spoken = spokenMarks();
       await controller.backward();
       expect(spoken).toEqual(['Page one goes on.']);
+    });
+
+    // A PDF page is a section whose text layer is read sentence by sentence:
+    // the large step moves by page instead of repeating the sentence step.
+    describe('in a PDF', () => {
+      // Drawn as foliate draws it: the end marked once pdf.js has added all the text.
+      const pdfPage = (text: string) =>
+        page(`<div class="textLayer"><span>${text}</span><div class="endOfContent"></div></div>`);
+
+      beforeEach(async () => {
+        pages = [
+          pdfPage('Page one opens. Page one ends.'),
+          pdfPage('Page two opens. Page two goes on. Page two ends.'),
+          pdfPage('Page three opens. Page three ends.'),
+        ];
+        // A fresh controller: the one above already read its own page two.
+        controller = new TTSController(mockAppService, mockView, false);
+        controller.ttsClient.getGranularities = vi.fn().mockReturnValue(['sentence']);
+        await controller.initViewTTS(1);
+        mockView.tts!.start();
+        mockView.tts!.nextMark(true);
+      });
+
+      test('the next paragraph is the start of the next page', async () => {
+        const spoken = spokenMarks();
+        await controller.forward();
+        expect(controller.getSectionIndex()).toBe(2);
+        expect(spoken).toEqual(['Page three opens.']);
+      });
+
+      test('the previous paragraph is the start of the previous page', async () => {
+        const spoken = spokenMarks();
+        await controller.backward();
+        expect(controller.getSectionIndex()).toBe(0);
+        expect(spoken).toEqual(['Page one opens.']);
+      });
+
+      test('before the first page is the start of the first page', async () => {
+        await controller.backward();
+        const spoken = spokenMarks();
+        await controller.backward();
+        expect(controller.getSectionIndex()).toBe(0);
+        expect(spoken).toEqual(['Page one opens.']);
+      });
+
+      test('a page with nothing to read is stepped over', async () => {
+        await controller.forward();
+        pages[1] = pdfPage('');
+        const spoken = spokenMarks();
+        await controller.backward();
+        expect(controller.getSectionIndex()).toBe(0);
+        await controller.forward();
+        expect(controller.getSectionIndex()).toBe(2);
+        expect(spoken).toEqual(['Page one opens.', 'Page three opens.']);
+      });
+
+      test('before the first page with text is the start of that page', async () => {
+        pages[0] = pdfPage('');
+        const spoken = spokenMarks();
+        await controller.backward();
+        expect(controller.getSectionIndex()).toBe(1);
+        expect(spoken).toEqual(['Page two opens.']);
+      });
+
+      test('a long run of pages with nothing to read is stepped over both ways', async () => {
+        const { sections } = mockView.book as unknown as { sections: unknown[] };
+        while (sections.length < 14) sections.push(sections[0]);
+        pages = [pages[0]!, ...Array.from({ length: 12 }, () => pdfPage('')), pages[2]!];
+        await controller.backward();
+        const spoken = spokenMarks();
+        await controller.forward();
+        expect(controller.getSectionIndex()).toBe(13);
+        await controller.backward();
+        expect(controller.getSectionIndex()).toBe(0);
+        expect(spoken).toEqual(['Page three opens.', 'Page one opens.']);
+      });
+
+      // On a slow device the view can show a page before pdf.js has drawn its text.
+      describe('on a page the view has not drawn yet', () => {
+        const undrawn = page('<div class="textLayer"></div>');
+        let shownThree: Document;
+
+        beforeEach(() => {
+          shownThree = undrawn;
+          const { sections } = mockView.book as unknown as {
+            sections: { createDocument: unknown }[];
+          };
+          sections[2] = { createDocument: async () => pages[2] };
+          Object.assign(mockView.book, { rendition: { layout: 'pre-paginated' } });
+          (mockView.renderer as unknown as Record<string, unknown>)['getContents'] = () => {
+            const index = controller.getSectionIndex() ?? 0;
+            const doc = index === 2 ? shownThree : pages[index];
+            return [{ doc, index, overlayer: { remove: vi.fn(), add: vi.fn() } }];
+          };
+        });
+
+        // pdf.js adds a page's text a few lines at a time.
+        test('a page drawn in part is read whole from its own copy', async () => {
+          shownThree = page('<div class="textLayer"><span>Page three opens.</span></div>');
+          await controller.forward();
+          await controller.forward(true);
+          expect(controller.getSectionIndex()).toBe(2);
+          expect(mockView.tts!.getLastRange()?.toString()).toBe('Page three ends.');
+        });
+
+        test('the next page is read from its own copy, not stepped over', async () => {
+          const spoken = spokenMarks();
+          await controller.forward();
+          expect(controller.getSectionIndex()).toBe(2);
+          expect(mockView.tts!.doc).toBe(pages[2]);
+          expect(spoken).toEqual(['Page three opens.']);
+        });
+
+        test('reading on goes into it, not past it', async () => {
+          mockView.tts!.nextMark(true);
+          await controller.forward(false, true);
+          expect(controller.getSectionIndex()).toBe(2);
+          expect(mockView.tts!.doc).toBe(pages[2]);
+        });
+
+        test('in a reflowable book, an empty text layer of its own is read in place', async () => {
+          Object.assign(mockView.book, { rendition: { layout: 'reflowable' } });
+          await controller.forward(true);
+          await controller.forward(true);
+          await controller.forward(true);
+          expect(controller.getSectionIndex()).toBe(2);
+          expect(mockView.tts!.doc).toBe(undrawn);
+        });
+
+        test('a drawn page on screen is read in place', async () => {
+          await controller.backward();
+          expect(controller.getSectionIndex()).toBe(0);
+          expect(mockView.tts!.doc).toBe(pages[0]);
+        });
+      });
+
+      describe('while the page loads', () => {
+        // The text an utterance speaks, without its SSML tags.
+        const textOf = (ssml: string) =>
+          new DOMParser().parseFromString(ssml, 'text/html').body.textContent!.trim();
+        let loaded: () => void;
+        let read: string[];
+
+        beforeEach(async () => {
+          read = [];
+          const { parseSSMLMarks } = await import('@/utils/ssml');
+          const parse = vi.mocked(parseSSMLMarks).getMockImplementation()!;
+          vi.mocked(parseSSMLMarks).mockImplementation((ssml, lang) => ({
+            ...parse(ssml, lang),
+            plainText: textOf(ssml),
+          }));
+          // Reads an utterance until it is stopped.
+          controller.ttsClient.speak = vi.fn(async function* (
+            ssml: string,
+            signal: AbortSignal,
+            preload?: boolean,
+          ): AsyncGenerator<TTSMessageEvent> {
+            if (preload) return;
+            read.push(textOf(ssml));
+            await new Promise((resolve) => signal.addEventListener('abort', resolve));
+          });
+          const loading = new Promise<void>((resolve) => (loaded = resolve));
+          let shown = 1;
+          (mockView.renderer as unknown as Record<string, unknown>)['getContents'] = () => [
+            { doc: pages[shown], index: shown, overlayer: { remove: vi.fn(), add: vi.fn() } },
+          ];
+          controller.onSectionChange = async (index) => {
+            await loading;
+            shown = index;
+          };
+          controller.state = 'playing';
+        });
+
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+        test('Pause holds, and Play reads the page', async () => {
+          const step = controller.forward();
+          await settle();
+          await controller.pause();
+          loaded();
+          await step;
+          await settle();
+          expect(controller.getSectionIndex()).toBe(2);
+          expect(controller.state).toContain('paused');
+          expect(read).toEqual([]);
+
+          await controller.start();
+          await settle();
+          expect(read).toEqual(['Page three opens.']);
+          await controller.stop();
+        });
+
+        test('Play while paused reads the page, not the one it leaves', async () => {
+          controller.state = 'paused';
+          const step = controller.forward();
+          await settle();
+          await controller.start();
+          await settle();
+          loaded();
+          await step;
+          await settle();
+          expect(controller.state).toBe('playing');
+          expect(read).toEqual(['Page three opens.']);
+          await controller.stop();
+        });
+
+        test('Stop ends the step', async () => {
+          const step = controller.forward();
+          await settle();
+          await controller.stop();
+          loaded();
+          await step;
+          await settle();
+          expect(controller.state).toBe('stopped');
+          expect(read).toEqual([]);
+        });
+
+        test('a second step goes one page further and reads on', async () => {
+          const { sections } = mockView.book as unknown as { sections: unknown[] };
+          sections.push(sections[0]);
+          pages.push(pdfPage('Page four opens. Page four ends.'));
+          const first = controller.forward();
+          await settle();
+          const second = controller.forward();
+          await settle();
+          loaded();
+          await Promise.all([first, second]);
+          await settle();
+          expect(controller.getSectionIndex()).toBe(3);
+          expect(controller.state).toBe('playing');
+          expect(read).toEqual(['Page four opens.']);
+          await controller.stop();
+        });
+      });
+
+      // Off screen each page is loaded on its own, and one can finish after a later one.
+      describe('while several pages load', () => {
+        let load: (index: number) => Promise<void>;
+        let loads: number[];
+
+        const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+        beforeEach(() => {
+          pages.push(pdfPage('Page four opens. Page four ends.'));
+          loads = [];
+          load = (index) => wait(index === 2 ? 30 : 1);
+          (mockView.book as unknown as { sections: unknown[] }).sections = pages.map(
+            (_, index) => ({
+              createDocument: async () => {
+                loads.push(index);
+                await load(index);
+                return pages[index];
+              },
+            }),
+          );
+          const shown = pages[1];
+          (mockView.renderer as unknown as Record<string, unknown>)['getContents'] = () => [
+            { doc: shown, index: 1, overlayer: { remove: vi.fn(), add: vi.fn() } },
+          ];
+        });
+
+        const textSource = () => mockView.tts!.doc;
+
+        test.each([
+          ['page', false],
+          ['sentence', true],
+        ])('two %s steps end on the later page though it loads first', async (_, byMark) => {
+          mockView.tts!.nextMark(true);
+          const first = controller.forward(byMark);
+          await wait(2);
+          await Promise.all([first, controller.forward(byMark)]);
+          await wait(50);
+          expect(controller.getSectionIndex()).toBe(3);
+          expect(textSource()).toBe(pages[3]);
+        });
+
+        test('a step during the page turn of reading on ends on the later page', async () => {
+          mockView.tts!.nextMark(true);
+          const readingOn = controller.forward(false, true);
+          await wait(2);
+          await Promise.all([readingOn, controller.forward()]);
+          await wait(50);
+          expect(controller.getSectionIndex()).toBe(3);
+          expect(textSource()).toBe(pages[3]);
+        });
+
+        test('a page that fails to load does not hold up the next step', async () => {
+          load = async (index) => {
+            await wait(5);
+            if (index === 2) throw new Error('no page');
+          };
+          const failed = controller.forward().catch((e: Error) => e.message);
+          await wait(1);
+          await controller.forward();
+          expect(await failed).toBe('no page');
+          expect(textSource()).toBe(pages[3]);
+        });
+
+        // Paused, so the player shows Play and the keep-alive follows a pause.
+        test.each([
+          ['playing', false],
+          ['paused while it loads', true],
+        ])('a page that fails to load leaves the session paused: %s', async (_, pause) => {
+          load = async (index) => {
+            await wait(5);
+            if (index === 2) throw new Error('no page');
+          };
+          controller.state = 'playing';
+          const step = controller.forward();
+          await wait(1);
+          if (pause) await controller.pause();
+          stopKeepAlive.mockClear();
+          await expect(step).rejects.toThrow('no page');
+          expect(controller.state).toBe('stop-paused');
+          expect(stopKeepAlive).toHaveBeenCalled();
+        });
+
+        test('Stop while a page that fails is loading stays stopped', async () => {
+          load = async (index) => {
+            await wait(5);
+            if (index === 2) throw new Error('no page');
+          };
+          controller.state = 'playing';
+          const step = controller.forward();
+          await wait(1);
+          await controller.stop();
+          await expect(step).rejects.toThrow('no page');
+          expect(controller.state).toBe('stopped');
+        });
+
+        test('a page that never loads does not hold up the next step for good', async () => {
+          vi.useFakeTimers();
+          try {
+            load = async (index) => {
+              if (index === 2) await new Promise(() => {});
+            };
+            void controller.forward();
+            await vi.advanceTimersByTimeAsync(10);
+            void controller.forward();
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(textSource()).toBe(pages[3]);
+          } finally {
+            vi.useRealTimers();
+          }
+        });
+
+        test.each([
+          ['one slow page', [3400, 1], 2],
+          ['two in a row', [1800, 1800, 1], 3],
+        ])('a page that loads after the wait keeps the newer text: %s', async (_, ms, presses) => {
+          vi.useFakeTimers();
+          try {
+            pages.push(pdfPage('Page five opens. Page five ends.'));
+            (mockView.book as unknown as { sections: unknown[] }).sections = pages.map(
+              (doc, index) => ({
+                createDocument: () => wait(ms[index - 2] ?? 1).then(() => doc),
+              }),
+            );
+            for (let i = 0; i < presses; i++) {
+              void controller.forward();
+              await vi.advanceTimersByTimeAsync(10);
+            }
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(controller.getSectionIndex()).toBe(1 + presses);
+            expect(textSource()).toBe(pages[1 + presses]);
+          } finally {
+            vi.useRealTimers();
+          }
+        });
+
+        test('a step still waiting when the session closes loads nothing', async () => {
+          const first = controller.forward();
+          await wait(2);
+          const second = controller.forward();
+          await wait(2);
+          await controller.shutdown();
+          await Promise.all([first, second]);
+          expect(loads).toEqual([2]);
+        });
+      });
+
+      test('reading on by itself still goes sentence by sentence', async () => {
+        await controller.forward(false, true);
+        expect(controller.getSectionIndex()).toBe(1);
+        expect(mockView.tts!.getLastRange()?.toString()).toBe('Page two ends.');
+      });
     });
   });
 
@@ -3411,10 +3860,13 @@ describe('TTSController', () => {
         'tts-highlight',
       );
 
-      // Paused keeps the sentence re-draw (deliberate navigation UX).
+      // Paused, the tint still marks the sentence.
       controller.state = 'paused';
       controller.reapplyCurrentHighlight();
-      expect(content.overlayer.add).toHaveBeenCalled();
+      expect(content.overlayer.add.mock.calls.map((call) => call[0])).toEqual([
+        'tts-sentence',
+        'tts-sentence',
+      ]);
     });
 
     test('setHideTextAhead applies ahead-mask on highlight and clears on disable and shutdown', async () => {
@@ -3546,6 +3998,76 @@ describe('TTSController', () => {
         } finally {
           Object.assign(mockView.renderer, { primaryIndex: 0 });
         }
+      });
+
+      test('a section the view opens while paused in word mode is masked as unread', () => {
+        controller.setHighlightGranularity('word');
+        controller.dispatchSpeakMark(mark);
+        controller.state = 'paused';
+        const ahead = document.implementation.createHTMLDocument('');
+        ahead.body.innerHTML = '<p>Later chapter.</p>';
+        const aheadOverlayer = keepingOverlayer();
+        vi.mocked(mockView.renderer.getContents).mockReturnValue([
+          { doc: ahead, index: 2, overlayer: aheadOverlayer },
+        ] as never);
+        Object.assign(mockView.renderer, { primaryIndex: 2 });
+        try {
+          controller.reapplyCurrentHighlight();
+          expect(aheadOverlayer.keys.get('ahead-mask')).toBe('Later chapter.');
+        } finally {
+          Object.assign(mockView.renderer, { primaryIndex: 0 });
+        }
+      });
+
+      test('a page redrawn while paused before the first word keeps the sentence masked', () => {
+        controller.setHighlightGranularity('word');
+        controller.dispatchSpeakMark(mark);
+        controller.prepareSpeakWords(['Hello', 'brave', 'world']);
+        controller.state = 'paused';
+        // A PDF page drawn again gets a new overlayer with nothing on it.
+        const redrawn = keepingOverlayer();
+        vi.mocked(mockView.renderer.getContents).mockReturnValue([
+          { doc: document, index: 0, overlayer: redrawn },
+        ] as never);
+
+        controller.reapplyCurrentHighlight();
+
+        expect(redrawn.keys.get('ahead-mask')).toBe(' Next one.');
+        expect(redrawn.keys.get('ahead-mask-head')).toBe('Hello brave world.');
+      });
+
+      test('the view away from the spoken section leaves its unread sentence masked', () => {
+        // The spoken section stays rendered beside the one the view shows.
+        const ahead = document.implementation.createHTMLDocument('');
+        ahead.body.innerHTML = '<p>Later chapter.</p>';
+        const aheadOverlayer = keepingOverlayer();
+        vi.mocked(mockView.renderer.getContents).mockReturnValue([
+          { doc: ahead, index: 2, overlayer: aheadOverlayer },
+          { doc: document, index: 0, overlayer },
+        ] as never);
+        Object.assign(mockView.renderer, { primaryIndex: 2 });
+        try {
+          controller.setHighlightGranularity('word');
+          controller.dispatchSpeakMark(mark);
+          expect(aheadOverlayer.keys.get('ahead-mask')).toBe('Later chapter.');
+          expect(overlayer.keys.get('ahead-mask-head')).toBe('Hello brave world.');
+        } finally {
+          Object.assign(mockView.renderer, { primaryIndex: 0 });
+        }
+      });
+
+      test('with the book closed, a word-mode mark leaves the closed view alone', () => {
+        controller.setHighlightGranularity('word');
+        controller.detachView();
+        vi.mocked(mockView.renderer.getContents).mockImplementation(() => {
+          throw new Error('renderer destroyed');
+        });
+        const positions = vi.fn();
+        controller.addEventListener('tts-highlight-mark', positions);
+
+        controller.dispatchSpeakMark(mark);
+
+        expect(positions).toHaveBeenCalledTimes(1);
       });
 
       test('a sentence marked in sentence mode stays readable after switching to word mode', () => {

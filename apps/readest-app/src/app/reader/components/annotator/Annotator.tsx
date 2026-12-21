@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { RiDeleteBinLine } from 'react-icons/ri';
 
 import * as CFI from 'foliate-js/epubcfi.js';
@@ -54,6 +55,7 @@ import { useTextSelector } from '../../hooks/useTextSelector';
 import { useXRayAutoUpdate } from '../../hooks/useXRayAutoUpdate';
 import { useXRayNames } from '../../hooks/useXRayNames';
 import { useSaveBooknoteNoteText } from '../../hooks/useSaveBooknoteNoteText';
+import KOSyncConflictResolver from '../KOSyncResolver';
 import { placeToolbar, Point, Position, Rect, TextSelection } from '@/utils/sel';
 import {
   getPopupPosition,
@@ -129,7 +131,6 @@ import TranslatorPopup from './TranslatorPopup';
 import useShortcuts from '@/hooks/useShortcuts';
 import ProofreadPopup from './ProofreadPopup';
 import { setProofreadRulesVisibility } from '@/app/reader/components/ProofreadRules';
-import ExportMarkdownDialog from './ExportMarkdownDialog';
 import Dialog from '@/components/Dialog';
 import { getQRCodeDataUrl } from '@/components/settings/integrations/QRCode';
 import QuoteCardDialog from './QuoteCardDialog';
@@ -159,6 +160,9 @@ import {
 } from '@/utils/readera';
 import { convertReadEraDocToBookNotes } from '@/services/annotation/providers/readera';
 
+// Loaded when it opens: it brings the export templates (nunjucks) and the Notion client with it.
+const ExportMarkdownDialog = dynamic(() => import('./ExportMarkdownDialog'), { ssr: false });
+
 const ZERO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
 
 const isSameRange = (a: Range, b: Range) =>
@@ -170,7 +174,7 @@ const isSameRange = (a: Range, b: Range) =>
 // A page turn writes the book's progress and location. What follows them, drawing the shown page's
 // annotations, the BookOrbit and Grimmory notes passes and the Hardcover, Pagebound and NeoDB
 // position pushes, lives here, so a turn re-renders this and not the annotator with its popups and
-// toolbars.
+// toolbars. It also asks before a Hardcover pull moves the reader.
 const PositionFollowers: React.FC<{
   bookKey: string;
   annotationIndex: AnnotationIndex;
@@ -182,7 +186,7 @@ const PositionFollowers: React.FC<{
   useXRayNames(bookKey, getView(bookKey), progress?.location, contentEpoch);
   useBookOrbitNotesSync(bookKey);
   useGrimmoryNotesSync(bookKey);
-  useHardcoverSync(bookKey);
+  const { pullPrompt, resolvePull } = useHardcoverSync(bookKey);
   usePageboundSync(bookKey);
   useNeoDBSync(bookKey);
 
@@ -220,7 +224,14 @@ const PositionFollowers: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [progress, annotationIndex, contentEpoch]);
 
-  return null;
+  return pullPrompt ? (
+    <KOSyncConflictResolver
+      details={pullPrompt}
+      onResolveWithLocal={() => resolvePull(false)}
+      onResolveWithRemote={() => resolvePull(true)}
+      onClose={() => resolvePull(false)}
+    />
+  ) : null;
 };
 
 // Below `sm` (or short landscape) the note editor and the dictionary are bottom
@@ -421,6 +432,19 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
   const transPopupHeight = Math.min(265, maxHeight);
   const proofreadPopupWidth = Math.min(440, maxWidth);
   const proofreadPopupHeight = Math.min(200, maxHeight);
+  // The translator and proofread popups grow with their content from where
+  // they are placed, down to the room Popup measures from the triangle to the
+  // window's bottom, so they kept growing over the player (#8844). End that
+  // room at the band; the points are in cell coordinates, so the inset also
+  // takes away the window outside the cell.
+  const growingPopupInsets = bandCell
+    ? {
+        top: 0,
+        right: 0,
+        bottom: window.innerHeight - bandCell.height + miniPlayerClearance,
+        left: 0,
+      }
+    : undefined;
   const canShare = canShareText(appService);
   // For the ✓ (global) toggle in HighlightOptions: figure out whether
   // the booknote anchored at the current selection is currently global,
@@ -705,7 +729,9 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
       setSelection(null);
       setShowAnnotPopup(false);
       setShowAnnotationNotes(false);
-      setAnnotationNotes([]);
+      // the same empty array when already empty: every page turn calls this, and with no popup
+      // open nothing here may change, or the Annotator re-renders with all its popups
+      setAnnotationNotes((notes) => (notes.length ? [] : notes));
       setShowDictionaryPopup(false);
       setShowDeepLPopup(false);
       setShowProofreadPopup(false);
@@ -1135,6 +1161,18 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
     onRelocate,
     onRendererRelocate: handleRendererRelocate,
   });
+
+  // The reader mounts this once the book's first page is on screen (BooksGrid). The pages loaded by
+  // then, shown and preloaded, had their `load` and `create-overlay` before the listeners above:
+  // set them up now. Pages loaded later come through the events.
+  useEffect(() => {
+    for (const { doc, index } of view?.renderer?.getContents?.() ?? []) {
+      if (!doc) continue;
+      onLoad(new CustomEvent('load', { detail: { doc, index } }));
+      onCreateOverlay(new CustomEvent('create-overlay', { detail: { index } }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
 
   // Mobile native-touch handler (Android MainActivity / iOS touch observer).
   // Registered once per view by useRendererInputListeners; it
@@ -1789,7 +1827,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
       id: existing?.id ?? uniqueId(),
       type: 'excerpt',
       cfi,
-      note: '',
+      note: existing?.note ?? '',
       text: selection.text,
       page: selection.page,
       createdAt: existing?.createdAt ?? now,
@@ -2889,7 +2927,9 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
 
     const config = getConfig(bookKey)!;
     const { booknotes: allNotes = [] } = config;
-    const booknotes = allNotes.filter((note) => note.type !== 'notebook' && !note.deletedAt);
+    const booknotes = allNotes.filter(
+      (note) => note.type !== 'notebook' && note.type !== 'form' && !note.deletedAt,
+    );
     if (booknotes.length === 0) {
       eventDispatcher.dispatch('toast', {
         type: 'info',
@@ -3237,6 +3277,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
           trianglePosition={trianglePosition}
           popupWidth={transPopupWidth}
           popupHeight={transPopupHeight}
+          safeAreaInsets={growingPopupInsets}
           onDismiss={handleDismissPopupShowToolbar}
         />
       )}
@@ -3292,6 +3333,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
           trianglePosition={trianglePosition}
           popupWidth={proofreadPopupWidth}
           popupHeight={proofreadPopupHeight}
+          safeAreaInsets={growingPopupInsets}
           onDismiss={handleDismissPopupShowToolbar}
           onManage={() => {
             handleDismissPopupAndSelection();

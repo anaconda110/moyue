@@ -8,6 +8,7 @@ import { useDeviceControlStore } from '@/store/deviceStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useSidebarStore } from '@/store/sidebarStore';
 import { eventDispatcher } from '@/utils/event';
+import { GAMEPAD_INPUT_EVENT, gamepadDefaultKey, RECORDED_KEYS } from '@/hooks/useGamepad';
 import {
   resolvePageTurn,
   normalizeDomKeyEvent,
@@ -161,6 +162,9 @@ const snapScrolledDistanceToLines = (
 // Drives the automatic e-ink refresh that fires every `einkAutoRefreshInterval`
 // pages — the only ghosting-cleanup path usable on readers without spare buttons.
 const einkPageTurnsSinceRefresh = new WeakMap<FoliateView, number>();
+// The auto refresh waiting to fire, per view: the turns it waits for, then its timer.
+type PendingEinkRefresh = { settled: Promise<unknown>; timer?: ReturnType<typeof setTimeout> };
+const pendingEinkRefreshes = new WeakMap<FoliateView, PendingEinkRefresh>();
 
 const resetEinkRefreshCounter = (view: FoliateView | null) => {
   if (view) einkPageTurnsSinceRefresh.set(view, 0);
@@ -195,14 +199,22 @@ const noteEinkPageTurn = (
   // no-op turn that cannot move just refreshes on schedule with nothing
   // changed — the lesser cost versus never refreshing.
   const turns = (einkPageTurnsSinceRefresh.get(view) ?? 0) + 1;
-  if (turns >= interval) {
-    resetEinkRefreshCounter(view);
+  const due = turns >= interval;
+  if (due) resetEinkRefreshCounter(view);
+  else einkPageTurnsSinceRefresh.set(view, turns);
+  const pending = pendingEinkRefreshes.get(view);
+  if (due || pending) {
     // Fire only after the turn settles: the native hook deep-refreshes whatever
     // is on the panel right now, so refreshing before view.next/prev commits
     // would flash the outgoing page while the incoming one lands as an ordinary
-    // update and keeps its ghosting. Both fulfill and reject re-surface the
-    // current frame — a turn that cannot move (atStart/atEnd) should still clear
-    // on schedule rather than silently skip a cycle.
+    // update and keeps its ghosting. The turn resolves as soon as the page has
+    // moved, so wait 100 ms more for the panel to show it: the paginator used
+    // to hold the turn that long (#8934), the timing this was checked with on a
+    // device. A turn made while the refresh waits puts it off until that turn
+    // has settled too, then 100 ms.
+    // Both fulfill and reject re-surface the current frame — a turn that
+    // cannot move (atStart/atEnd) should still clear on schedule rather than
+    // silently skip a cycle.
     // No platform gate here (unlike the manual binding): the interval is set
     // only on Android but a synced per-book config can carry it elsewhere, and
     // off-Android the bridge rejects — swallowed here as an intentional no-op.
@@ -215,9 +227,18 @@ const noteEinkPageTurn = (
           if (!result.success) console.debug('auto e-ink full refresh no-op:', result.error);
         })
         .catch(() => {});
-    navigation.then(refresh, refresh);
-  } else {
-    einkPageTurnsSinceRefresh.set(view, turns);
+    clearTimeout(pending?.timer);
+    const next: PendingEinkRefresh = {
+      settled: Promise.allSettled([pending?.settled, navigation]),
+    };
+    pendingEinkRefreshes.set(view, next);
+    next.settled.then(() => {
+      if (pendingEinkRefreshes.get(view) !== next) return;
+      next.timer = setTimeout(() => {
+        pendingEinkRefreshes.delete(view);
+        refresh();
+      }, 100);
+    });
   }
 };
 
@@ -227,6 +248,8 @@ export const viewPagination = (
   side: PaginationSide,
   mode: PaginationMode = 'page',
   panDistance: number = 50,
+  // A tap or key: it may turn again once the last turn's page is on screen.
+  discrete = false,
 ) => {
   if (!view || !viewSettings) return;
   const renderer = view.renderer;
@@ -266,7 +289,9 @@ export const viewPagination = (
         // non-scrolled panning path below, which deliberately does not count).
         // So every scrolled turn reaching here is one page — counting all of
         // them keeps "Every N pages" at N viewports.
-        const navigation = forward ? view.next(snapped) : view.prev(snapped);
+        const navigation = forward
+          ? view.next(snapped, { discrete })
+          : view.prev(snapped, { discrete });
         noteEinkPageTurn(view, viewSettings, navigation);
         return navigation;
       }
@@ -277,7 +302,10 @@ export const viewPagination = (
     } else if (hasVerticalPanning(view, viewSettings) && (side === 'up' || side === 'down')) {
       return view.pan(0, side === 'up' ? -panDistance : panDistance);
     } else {
-      const navigation = side === 'left' || side === 'up' ? view.prev() : view.next();
+      const navigation =
+        side === 'left' || side === 'up'
+          ? view.prev(undefined, { discrete })
+          : view.next(undefined, { discrete });
       noteEinkPageTurn(view, viewSettings, navigation);
       return navigation;
     }
@@ -292,7 +320,10 @@ export const viewPagination = (
       case 'pan':
       case 'page':
       default: {
-        const navigation = side === 'left' || side === 'up' ? view.prev() : view.next();
+        const navigation =
+          side === 'left' || side === 'up'
+            ? view.prev(undefined, { discrete })
+            : view.next(undefined, { discrete });
         noteEinkPageTurn(view, viewSettings, navigation);
         return navigation;
       }
@@ -417,7 +448,7 @@ export const usePagination = (
                 return;
               }
 
-              viewPagination(viewRef.current, viewSettings, side);
+              viewPagination(viewRef.current, viewSettings, side, 'page', undefined, true);
             }
           }
         } else if (msg.data.type === 'iframe-wheel' && !viewSettings.scrolled) {
@@ -474,7 +505,7 @@ export const usePagination = (
         }
         const runVolumeTurn = (side: 'up' | 'down') => {
           if (volumeTurnInFlightRef.current) return;
-          const nav = viewPagination(viewRef.current, viewSettings, side);
+          const nav = viewPagination(viewRef.current, viewSettings, side, 'page', undefined, true);
           if (nav && typeof (nav as Promise<unknown>).finally === 'function') {
             volumeTurnInFlightRef.current = true;
             void Promise.resolve(nav)
@@ -529,7 +560,7 @@ export const usePagination = (
       if (viewSettings.readingRulerEnabled && dispatchReadingRulerMove(side)) {
         return;
       }
-      viewPagination(viewRef.current, viewSettings, side);
+      viewPagination(viewRef.current, viewSettings, side, 'page', undefined, true);
     }
   };
 
@@ -590,7 +621,7 @@ export const usePagination = (
     ) {
       return true;
     }
-    viewPagination(viewRef.current, viewSettings, side, mode);
+    viewPagination(viewRef.current, viewSettings, side, mode, undefined, true);
     return true;
   };
 
@@ -598,6 +629,22 @@ export const usePagination = (
     const keyName = msg.detail?.keyName;
     if (typeof keyName !== 'string') return;
     handleHardwarePageTurn({ source: 'native', id: keyName });
+  };
+
+  const handleHardwareGamepadInput = (event: CustomEvent): boolean => {
+    const id = event.detail?.id;
+    if (typeof id !== 'string') return false;
+    // A viewer, menu or dialog over the book owns the controller: a bound press
+    // sends its default key there (B's Escape closes it), except an arrow, which
+    // would turn the page beneath it through the reader's shortcuts. That one is
+    // claimed without turning.
+    const overlay = hasReaderControlsOverlay();
+    if (overlay && !gamepadDefaultKey(id)?.startsWith('Arrow')) return false;
+    const recorded = RECORDED_KEYS[id];
+    return (
+      handleHardwarePageTurn({ source: 'gamepad', id }, !overlay) ||
+      (!!recorded && handleHardwarePageTurn({ source: 'dom', id: recorded }, !overlay))
+    );
   };
 
   const handleHardwareIframeKey = (msg: CustomEvent): boolean => {
@@ -718,6 +765,7 @@ export const usePagination = (
       eventDispatcher.on('native-key-down', handleHardwareNativeKey);
     }
     eventDispatcher.onSync('iframe-page-turn-keydown', handleHardwareIframeKey);
+    eventDispatcher.onSync(GAMEPAD_INPUT_EVENT, handleHardwareGamepadInput);
     window.addEventListener('keydown', handleHardwareDomKey, true);
     window.addEventListener('message', handleHardwareDomKey);
 
@@ -729,6 +777,7 @@ export const usePagination = (
         eventDispatcher.off('native-key-down', handleHardwareNativeKey);
       }
       eventDispatcher.offSync('iframe-page-turn-keydown', handleHardwareIframeKey);
+      eventDispatcher.offSync(GAMEPAD_INPUT_EVENT, handleHardwareGamepadInput);
       window.removeEventListener('keydown', handleHardwareDomKey, true);
       window.removeEventListener('message', handleHardwareDomKey);
     };

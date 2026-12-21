@@ -15,7 +15,7 @@ import type { BookDataListings } from '@/services/sync/bookData/engine';
 import type { BookDataDestination } from '@/services/sync/bookData/types';
 import type { DatabaseService } from '@/types/database';
 import type { AppService } from '@/types/system';
-import type { TTSCacheEntry, TTSCacheStore } from './cache';
+import type { SectionMark, TTSCacheEntry, TTSCacheStore } from './cache';
 import { sweepTTSCaches, touchTTSCacheMeta } from './cacheSweep';
 import { createOpfsPackFs } from './opfsPackFs';
 import { SqliteTTSCacheStore, TTSPackFs } from './sqliteCacheStore';
@@ -262,7 +262,7 @@ export class BookTTSCacheStore implements TTSCacheStore {
     await opened?.store.put(key, entry, meta);
   }
 
-  async registerSectionMarks(section: number, marks: string[]): Promise<void> {
+  async registerSectionMarks(section: number, marks: SectionMark[]): Promise<void> {
     const opened = await this.#open();
     if (!opened) return;
     await opened.store.registerSectionMarks(section, marks);
@@ -429,7 +429,10 @@ export class BookTTSCacheStore implements TTSCacheStore {
         return kept.get(dest.id)!;
       });
       if (!destinations.length) return;
-      const kind = createTTSBookDataKind(store);
+      const packsDir = isTauriAppPlatform()
+        ? await this.#appService.resolveFilePath(`tts-cache/${bookHash}/packs`, 'Cache')
+        : undefined;
+      const kind = createTTSBookDataKind(store, packsDir);
       // What each destination holds, synced in the book's config: an open
       // pulls only when it names a pack this device lacks, or a destination it
       // has never recorded. A book without audio then makes no request. The

@@ -3,6 +3,7 @@ import { BookNote, BookSearchConfig, BookSearchResult } from '@/types/book';
 import { TTSGranularity } from '@/services/tts';
 import { TTS } from 'foliate-js/tts.js';
 import type { MediaOverlayTTS } from '@/services/tts/mediaOverlay/MediaOverlayTTS';
+import type { PageCache } from '@/services/pageCache';
 import { LocaleWithTextInfo } from './misc';
 
 // The mark source driving Read Aloud: foliate's text segmentation for
@@ -41,6 +42,9 @@ export interface Renderer extends HTMLElement {
   // Sub-pixel remainder of the scroll position, rendered as a transform on the
   // scrollport because scroll offsets themselves quantize to whole CSS pixels.
   subpixelOffset: number;
+  // A layer that moves with the pages and shows only beside them, for what
+  // belongs there; the paginator has one, fixed layout doesn't.
+  outerLayer?: HTMLElement;
   scrollProp: 'scrollLeft' | 'scrollTop';
   sideProp: 'width' | 'height';
   pageColors?: {
@@ -52,8 +56,9 @@ export interface Renderer extends HTMLElement {
   open: (book: BookDoc) => Promise<void>;
   setAttribute: (name: string, value: string | number) => void;
   removeAttribute: (name: string) => void;
-  next: () => Promise<void>;
-  prev: () => Promise<void>;
+  // `discrete`: a tap or key, which may turn again once the last turn's page is shown
+  next: (distance?: number, options?: { discrete?: boolean }) => Promise<void>;
+  prev: (distance?: number, options?: { discrete?: boolean }) => Promise<void>;
   nextSection?: () => Promise<void>;
   prevSection?: () => Promise<void>;
   render?: () => Promise<void>;
@@ -63,6 +68,7 @@ export interface Renderer extends HTMLElement {
     focus?: boolean;
   }) => Promise<void>;
   setStyles?: (css: string) => void;
+  setPageCache?: (cache: PageCache | null) => void;
   primaryIndex: number;
   getContents: () => {
     doc: Document;
@@ -130,8 +136,8 @@ export interface FoliateView extends HTMLElement {
   // Back and Forward go here (foliate's popstate), without a history push.
   goToHistoryState: (state: GoToTarget) => Promise<void>;
   getSectionFractions: () => number[];
-  prev: (distance?: number) => Promise<void>;
-  next: (distance?: number) => Promise<void>;
+  prev: (distance?: number, options?: { discrete?: boolean }) => Promise<void>;
+  next: (distance?: number, options?: { discrete?: boolean }) => Promise<void>;
   pan: (dx: number, dy: number) => void;
   isOverflowX: () => boolean;
   isOverflowY: () => boolean;
@@ -212,6 +218,38 @@ export const wrappedFoliateView = (originalView: FoliateView): FoliateView => {
   let runFrom: string | undefined;
   let runKind: StepKind | undefined;
   let loadingStep: Promise<unknown> | undefined;
+  // The CFI can change with the reader still where the step landed: a page laid
+  // out again (a font that arrives, a resize) has other edges, and the second
+  // look at a spread names the section in its first column. Focus moved to
+  // another page (Tab) is reported the same way, so the page the step landed on
+  // must still be on screen.
+  let landedOn: Range | null | undefined;
+  const isLandingInView = () => {
+    const frame = landedOn?.startContainer.ownerDocument?.defaultView?.frameElement;
+    if (!landedOn || !frame) return false;
+    const { left, top } = frame.getBoundingClientRect();
+    const view = originalView.renderer.getBoundingClientRect();
+    return Array.from(landedOn.getClientRects()).some(
+      (rect) =>
+        left + rect.right > view.left &&
+        left + rect.left < view.right &&
+        top + rect.bottom > view.top &&
+        top + rect.top < view.bottom,
+    );
+  };
+  let watched: Renderer | undefined;
+  const followLayout = () => {
+    if (watched === originalView.renderer) return;
+    watched = originalView.renderer;
+    let lastCfi = originalView.lastLocation?.cfi;
+    watched.addEventListener('relocate', (event) => {
+      const cfi = originalView.lastLocation?.cfi;
+      const { reason } = (event as CustomEvent<{ reason?: string }>).detail;
+      const settled = reason === 'anchor' || reason === 'container-scroll';
+      if (settled && lastCfi && lastCfi === runCfi && isLandingInView()) runCfi = cfi;
+      lastCfi = cfi;
+    });
+  };
   const stepTo = async (target: GoToTarget, focus?: boolean, previous?: Promise<unknown>) => {
     try {
       const resolved = await originalView.resolveNavigation(target);
@@ -247,6 +285,7 @@ export const wrappedFoliateView = (originalView: FoliateView): FoliateView => {
     // Cross-section jumps can take seconds (the target section's images block
     // its iframe load); surface start/end so the viewer can show a spinner.
     const navigationId = startNavigation();
+    if (options?.step) followLayout();
     const from = originalView.lastLocation;
     const sameRun = !!options?.step && options.step === runKind;
     const previous = sameRun ? loadingStep : undefined;
@@ -263,6 +302,7 @@ export const wrappedFoliateView = (originalView: FoliateView): FoliateView => {
         const asked = options?.focus || options?.step;
         if (asked && from?.cfi && to?.cfi && from.cfi !== to.cfi) {
           runCfi = options.step ? to.cfi : undefined;
+          landedOn = to.range;
           originalView.dispatchEvent(
             new CustomEvent('reader-jump', {
               detail: {
