@@ -3239,5 +3239,12 @@
   "Reading analysis": "阅读分析",
   "Reedy agent": "Reedy 智能体",
   "Use the provider model": "跟随提供商模型",
-  "Leave empty to use the provider model": "留空则使用提供商模型"
+  "Leave empty to use the provider model": "留空则使用提供商模型",
+  "Graph": "人物关系图",
+  "Character graph": "人物关系图",
+  "Relationship types": "关系类型",
+  "No character relationships yet.": "还没有人物关系。",
+  "Pick a character, then a second one, to see how they are connected.": "选择两个人物，查看他们之间的关系路径。",
+  "Pick a second character.": "再选择第二个人物。",
+  "No path between them.": "两人之间没有路径。"
 }

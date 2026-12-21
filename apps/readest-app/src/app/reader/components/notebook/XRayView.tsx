@@ -12,8 +12,9 @@ import { XRAY_ENTITY_TYPES, type XRayEntity, type XRayEntityType } from '@/servi
 import { useXRaySpoilerFree, useXRayStore } from '@/services/xray/xrayService';
 import { useBookXRay } from '../../hooks/useBookXRay';
 import XRayStatus, { XRayMentionList, XRayQuotes, XRayUpdateNotes } from '../annotator/XRayStatus';
+import { XRayGraph } from './XRayGraph';
 
-type Section = XRayEntityType | 'timeline';
+type Section = XRayEntityType | 'timeline' | 'graph';
 
 const useSectionLabels = (): Record<Section, string> => {
   const _ = useTranslation();
@@ -26,6 +27,7 @@ const useSectionLabels = (): Record<Section, string> => {
     event: _('Events'),
     concept: _('Concepts'),
     timeline: _('Timeline'),
+    graph: _('Graph'),
   };
 };
 
@@ -201,14 +203,18 @@ const XRayView: React.FC<{ bookKey: string }> = ({ bookKey }) => {
       </div>
     );
 
-  const sections: Section[] = [...XRAY_ENTITY_TYPES.filter((type) => byType.has(type)), 'timeline'];
+  const sections: Section[] = [
+    ...XRAY_ENTITY_TYPES.filter((type) => byType.has(type)),
+    'timeline',
+    ...(xray.relationships.length > 0 ? (['graph'] as const) : []),
+  ];
   // The X-Ray can lose a section, as when Spoiler-Free is switched on.
   const shown = sections.includes(section) ? section : sections[0]!;
   const matches = filter
     ? xray.entities.filter((entity) =>
         [entity.name, ...entity.aliases].some((name) => name.toLocaleLowerCase().includes(filter)),
       )
-    : shown === 'timeline'
+    : shown === 'timeline' || shown === 'graph'
       ? []
       : (byType.get(shown) ?? []);
 
@@ -249,7 +255,11 @@ const XRayView: React.FC<{ bookKey: string }> = ({ bookKey }) => {
                 >
                   {labels[id]}{' '}
                   <span className='tabular-nums not-eink:opacity-60'>
-                    {id === 'timeline' ? xray.events.length : byType.get(id)!.length}
+                    {id === 'timeline'
+                      ? xray.events.length
+                      : id === 'graph'
+                        ? xray.relationships.length
+                        : byType.get(id)!.length}
                   </span>
                 </button>
               ))}
@@ -260,6 +270,10 @@ const XRayView: React.FC<{ bookKey: string }> = ({ bookKey }) => {
         {filter && matches.length === 0 ? (
           <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3'>
             <XRayMentionList bookKey={bookKey} names={[query.trim()]} />
+          </div>
+        ) : shown === 'graph' ? (
+          <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain'>
+            <XRayGraph xray={xray} />
           </div>
         ) : (
           <Virtuoso

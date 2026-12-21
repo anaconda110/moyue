@@ -3232,5 +3232,12 @@
   "Paid in ch. {{index}}": "第 {{index}} 章回收",
   "Every planted thread was paid off.": "所有埋下的伏筆都已回收。",
   "No foreshadowing was recorded in this digest yet.": "這份摘要還沒有記錄伏筆。",
-  "Foreshadowing": "伏筆"
+  "Foreshadowing": "伏筆",
+  "Graph": "人物關係圖",
+  "Character graph": "人物關係圖",
+  "Relationship types": "關係類型",
+  "No character relationships yet.": "還沒有人物關係。",
+  "Pick a character, then a second one, to see how they are connected.": "選擇兩個人物，查看他們之間的關係路徑。",
+  "Pick a second character.": "再選擇第二個人物。",
+  "No path between them.": "兩人之間沒有路徑。"
 }
