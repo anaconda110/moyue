@@ -2,16 +2,21 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('lunr', () => {
-  // mock lunr index for testing
+  // lunr is one callable that carries Index, Builder and stemmer, so a default
+  // import gets that object; the mock keeps the same shape.
+  const build = vi.fn(() => ({
+    search: vi.fn(() => []),
+  }));
   return {
-    default: () => ({
-      search: vi.fn(() => []),
+    default: Object.assign(build, {
+      Index: {
+        load: vi.fn(() => ({
+          search: vi.fn(() => []),
+        })),
+      },
+      Builder: {},
+      stemmer: vi.fn(),
     }),
-    Index: {
-      load: vi.fn(() => ({
-        search: vi.fn(() => []),
-      })),
-    },
   };
 });
 
@@ -25,8 +30,9 @@ const createMockIDB = () => {
   }
 
   const stores = new Map<string, StoreDef>();
-  let currentVersion = 0;
   let nextTxAbort: { shouldAbort: boolean; error: Error | null } | null = null;
+  let failNextVersionedOpen = false;
+  let currentVersion = 0;
 
   const makeDB = () => ({
     objectStoreNames: {
@@ -200,6 +206,9 @@ const createMockIDB = () => {
     abortNextTransaction: (error: Error | null = null) => {
       nextTxAbort = { shouldAbort: true, error };
     },
+    failNextVersionedOpen: () => {
+      failNextVersionedOpen = true;
+    },
     /** Pre-create stores as an older schema version would have left them. */
     seed: (names: string[], version: number) => {
       for (const name of names) {
@@ -208,7 +217,7 @@ const createMockIDB = () => {
       currentVersion = version;
     },
     hasStore: (name: string) => stores.has(name),
-    open: vi.fn((_name: string, version = 1) => {
+    open: vi.fn((_name?: string, version?: number) => {
       const db = makeDB();
       const req: {
         result: ReturnType<typeof makeDB>;
@@ -223,12 +232,23 @@ const createMockIDB = () => {
         onupgradeneeded: null,
         error: null,
       };
+      if (failNextVersionedOpen && version !== undefined) {
+        failNextVersionedOpen = false;
+        req.error = Object.assign(
+          new Error('The requested version is less than the existing version.'),
+          { name: 'VersionError' },
+        );
+        queueMicrotask(() => req.onerror?.());
+        return req;
+      }
       queueMicrotask(() => {
         // IndexedDB runs the upgrade only when the requested version is newer
         // than the stored one; that is the whole point of bumping DB_VERSION.
-        if (version > currentVersion) {
+        if (version !== undefined && version > currentVersion) {
           req.onupgradeneeded?.({ target: req, oldVersion: currentVersion });
           currentVersion = version;
+        } else if (version === undefined && stores.size === 0) {
+          req.onupgradeneeded?.({ target: req, oldVersion: 0 });
         }
         req.onsuccess?.();
       });
@@ -534,6 +554,107 @@ describe('AI Store', () => {
       expect(await aiStore.getConversations('book-a')).toHaveLength(1);
       expect(await aiStore.getDigests('book-a')).toHaveLength(1);
     });
+  });
+
+  describe('deletions', () => {
+    beforeEach(async () => {
+      mockIDB.reset();
+      await aiStore.recoverFromError();
+    });
+
+    const conversation: AIConversation = {
+      id: 'conv-a',
+      bookHash: 'book-a',
+      title: 'Chat',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const message: AIMessage = {
+      id: 'msg-a',
+      conversationId: 'conv-a',
+      role: 'user',
+      content: 'What happened?',
+      createdAt: 1,
+    };
+    const digest: DigestRecord = {
+      kind: 'chapter',
+      id: 'book-a:chapter:0',
+      bookHash: 'book-a',
+      sectionIndex: 0,
+      chapterTitle: 'One',
+      contentHash: 'hash-0',
+      status: 'complete',
+      summary: 'The bridge falls.',
+      characters: [],
+      events: [],
+      foreshadowing: { planted: [], paid: [] },
+      quotes: [],
+      model: 'digest-model',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    test('keeps a deleted chat as a tombstone for the book, messages and all', async () => {
+      await aiStore.saveConversation(conversation);
+      await aiStore.saveMessage(message);
+
+      await aiStore.deleteConversation(conversation.id);
+
+      expect(await aiStore.getMessages(conversation.id)).toHaveLength(0);
+      const tombstones = await aiStore.getTombstones('book-a');
+      expect(tombstones.map((tombstone) => tombstone.id)).toEqual([conversation.id]);
+      expect(tombstones[0]!.bookHash).toBe('book-a');
+      expect(tombstones[0]!.deletedAt).toBeGreaterThan(0);
+    });
+
+    test('keeps a deleted digest as a tombstone of its book', async () => {
+      await aiStore.saveDigest(digest);
+
+      await aiStore.deleteDigest(digest.id);
+
+      expect(await aiStore.getDigests('book-a')).toHaveLength(0);
+      expect((await aiStore.getTombstones('book-a')).map((tombstone) => tombstone.id)).toEqual([
+        digest.id,
+      ]);
+    });
+
+    test('records no tombstone for a record that was not stored', async () => {
+      await aiStore.deleteConversation('conv-missing');
+
+      expect(await aiStore.getTombstones('book-a')).toEqual([]);
+    });
+
+    test('keeps a deletion from another device at the time it happened', async () => {
+      await aiStore.saveTombstone({ id: 'conv-x', bookHash: 'book-a', deletedAt: 42 });
+
+      expect(await aiStore.getTombstones('book-a')).toEqual([
+        { id: 'conv-x', bookHash: 'book-a', deletedAt: 42 },
+      ]);
+    });
+  });
+});
+
+describe('AI Store openDB version fallback', () => {
+  test('opens at the existing version when the database is newer', async () => {
+    vi.resetModules();
+    mockIDB.reset();
+    mockIDB.open.mockClear();
+    mockIDB.failNextVersionedOpen();
+
+    const { aiStore: freshStore } = await import('@/services/ai/storage/aiStore');
+    await freshStore.saveMeta({
+      bookHash: 'book-1',
+      bookTitle: 'Book',
+      authorName: 'Author',
+      totalSections: 1,
+      totalChunks: 0,
+      embeddingModel: 'test',
+      lastUpdated: 0,
+    });
+
+    expect(mockIDB.open).toHaveBeenCalledTimes(2);
+    expect(mockIDB.open.mock.calls[0]?.[1]).toBe(6);
+    expect(mockIDB.open.mock.calls[1]?.[1]).toBeUndefined();
   });
 });
 

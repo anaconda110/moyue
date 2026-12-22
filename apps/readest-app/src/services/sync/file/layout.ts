@@ -43,6 +43,8 @@ export const SYNC_BOOK_TTS_DIR = 'tts';
 export const SYNC_BOOK_XRAY_DIR = 'xray';
 // Translation batches (#8440), additive the same way.
 export const SYNC_BOOK_TRANSLATIONS_DIR = 'translations';
+// Digests, analysis reports and chat history of the book, additive the same way.
+export const SYNC_BOOK_AI_DIR = 'ai';
 // Custom fonts (#7793): `fonts.json` lists them, each file sits in
 // `fonts/<contentId>/`. Also additive: older clients never read either.
 export const SYNC_FONTS_FILE = 'fonts.json';

@@ -3325,5 +3325,6 @@
   "Right Stick Down": "右摇杆下",
   "Your latest changes could not be saved. Try again before closing?": "最新更改未能保存。关闭前要重试吗？",
   "AI summaries, reports and chat history stay on this device. Export a backup to move them.": "AI 摘要、报告和聊天记录只保存在本机。要用备份导出才能迁移。",
-  "Hide this entry": "隐藏此条目"
+  "Hide this entry": "隐藏此条目",
+  "Your notebook for this book is sent to the AI provider as context.": "本书的 Notebook 笔记会作为上下文发送给 AI 提供商。"
 }
