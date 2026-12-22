@@ -2,16 +2,21 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('lunr', () => {
-  // mock lunr index for testing
+  // lunr is one callable that carries Index, Builder and stemmer, so a default
+  // import gets that object; the mock keeps the same shape.
+  const build = vi.fn(() => ({
+    search: vi.fn(() => []),
+  }));
   return {
-    default: () => ({
-      search: vi.fn(() => []),
+    default: Object.assign(build, {
+      Index: {
+        load: vi.fn(() => ({
+          search: vi.fn(() => []),
+        })),
+      },
+      Builder: {},
+      stemmer: vi.fn(),
     }),
-    Index: {
-      load: vi.fn(() => ({
-        search: vi.fn(() => []),
-      })),
-    },
   };
 });
 
