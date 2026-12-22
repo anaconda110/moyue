@@ -32,6 +32,7 @@ const createMockIDB = () => {
   const stores = new Map<string, StoreDef>();
   let nextTxAbort: { shouldAbort: boolean; error: Error | null } | null = null;
   let failNextVersionedOpen = false;
+  let currentVersion = 0;
 
   const makeDB = () => ({
     objectStoreNames: {
@@ -200,6 +201,7 @@ const createMockIDB = () => {
     reset: () => {
       stores.clear();
       nextTxAbort = null;
+      currentVersion = 0;
     },
     abortNextTransaction: (error: Error | null = null) => {
       nextTxAbort = { shouldAbort: true, error };
@@ -207,6 +209,14 @@ const createMockIDB = () => {
     failNextVersionedOpen: () => {
       failNextVersionedOpen = true;
     },
+    /** Pre-create stores as an older schema version would have left them. */
+    seed: (names: string[], version: number) => {
+      for (const name of names) {
+        stores.set(name, { keyPath: 'id', records: new Map(), indexes: new Map() });
+      }
+      currentVersion = version;
+    },
+    hasStore: (name: string) => stores.has(name),
     open: vi.fn((_name?: string, version?: number) => {
       const db = makeDB();
       const req: {
@@ -232,7 +242,12 @@ const createMockIDB = () => {
         return req;
       }
       queueMicrotask(() => {
-        if (stores.size === 0) {
+        // IndexedDB runs the upgrade only when the requested version is newer
+        // than the stored one; that is the whole point of bumping DB_VERSION.
+        if (version !== undefined && version > currentVersion) {
+          req.onupgradeneeded?.({ target: req, oldVersion: currentVersion });
+          currentVersion = version;
+        } else if (version === undefined && stores.size === 0) {
           req.onupgradeneeded?.({ target: req, oldVersion: 0 });
         }
         req.onsuccess?.();
@@ -640,5 +655,23 @@ describe('AI Store openDB version fallback', () => {
     expect(mockIDB.open).toHaveBeenCalledTimes(2);
     expect(mockIDB.open.mock.calls[0]?.[1]).toBe(6);
     expect(mockIDB.open.mock.calls[1]?.[1]).toBeUndefined();
+  });
+});
+
+describe('AI Store schema upgrades', () => {
+  // The digests store was added under v5 after some databases had already been
+  // created at v5 without it. Opening at the same version never runs
+  // onupgradeneeded, so only a version bump creates the missing store.
+  test('creates the digests store on an existing database that lacks it', async () => {
+    mockIDB.reset();
+    mockIDB.seed(
+      ['chunks', 'bookMeta', 'bm25Indices', 'conversations', 'messages', 'analysisReports'],
+      5,
+    );
+
+    await aiStore.recoverFromError();
+
+    await expect(aiStore.getDigests('missing-book')).resolves.toEqual([]);
+    expect(mockIDB.hasStore('digests')).toBe(true);
   });
 });
