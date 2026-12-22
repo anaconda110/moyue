@@ -258,6 +258,42 @@ describe('BookRetriever', () => {
       expect(res.passages[0]!.id).toBe('a2');
     });
 
+    it('restricts passages to sectionIndex when one is given', async () => {
+      await reedy.insertChunks([
+        { ...chunk('a4', 'bookA', 4, 'alpha bravo chapter two'), sectionIndex: 1 },
+        { ...chunk('a5', 'bookA', 5, 'alpha bravo chapter three'), sectionIndex: 2 },
+      ]);
+      await reedy.insertEmbeddings([
+        { chunkId: 'a4', bookHash: 'bookA', embedding: unitVec([1, 0, 0, 0]) },
+        { chunkId: 'a5', bookHash: 'bookA', embedding: unitVec([1, 0, 0, 0]) },
+      ]);
+
+      const scoped = await retriever.search({
+        bookHash: 'bookA',
+        query: 'alpha',
+        k: 5,
+        sectionIndex: 1,
+        activeEmbeddingModel: fakeModel({
+          embedFn: async (texts) => texts.map(() => unitVec([1, 0, 0, 0])),
+        }),
+      });
+      expect(scoped.status).toBe('ok');
+      expect(scoped.passages.length).toBeGreaterThan(0);
+      for (const p of scoped.passages) expect(p.sectionIndex).toBe(1);
+
+      // No sectionIndex → the book-wide result set still spans chapters.
+      const wholeBook = await retriever.search({
+        bookHash: 'bookA',
+        query: 'alpha',
+        k: 5,
+        activeEmbeddingModel: fakeModel({
+          embedFn: async (texts) => texts.map(() => unitVec([1, 0, 0, 0])),
+        }),
+      });
+      const sections = new Set(wholeBook.passages.map((p) => p.sectionIndex));
+      expect(sections.size).toBeGreaterThan(1);
+    });
+
     it('drops passages above spoilerBoundPosition', async () => {
       const res = await retriever.search({
         bookHash: 'bookA',

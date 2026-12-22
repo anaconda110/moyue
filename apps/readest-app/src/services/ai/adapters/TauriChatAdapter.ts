@@ -24,6 +24,12 @@ export interface TauriAdapterOptions {
   backend: RetrievalBackend;
   /** Per-adapter-instance source store; the same one the UI subscribes to. */
   sourceStore: ReedySourceStore;
+  /**
+   * Chapter scope for the next turn only, consumed once at turn start. The
+   * chat's "this chapter" toggle returns the section the reader is in;
+   * undefined (or no callback) searches the whole book.
+   */
+  consumeSectionIndex?: () => number | undefined;
   /** Called when a new turn starts so the UI can switch its subscription. */
   onTurnStart?: (turnId: string) => void;
 }
@@ -57,6 +63,9 @@ export function createTauriAdapter(getOptions: () => TauriAdapterOptions): ChatM
         sourceStore,
         onTurnStart,
       } = options;
+      // One read per turn: the scope the user picked when they sent this
+      // message, so moving to another chapter mid-chat does not rewrite it.
+      const sectionIndex = options.consumeSectionIndex?.();
 
       // A fresh per-turn id so the source store can key this turn's
       // citations independently of any prior turn. We expose it via
@@ -96,9 +105,15 @@ export function createTauriAdapter(getOptions: () => TauriAdapterOptions): ChatM
             bookHash,
             turnId,
             sourceStore,
+            sectionIndex,
             spoilerBoundPosition: settings.spoilerProtection ? currentPage : undefined,
           });
-          const systemPrompt = buildReedySystemPrompt(bookTitle, authorName, currentPage);
+          const systemPrompt = buildReedySystemPrompt(
+            bookTitle,
+            authorName,
+            currentPage,
+            sectionIndex,
+          );
           const result = streamText({
             model: provider.getModel('chat'),
             system: systemPrompt,
@@ -122,6 +137,7 @@ export function createTauriAdapter(getOptions: () => TauriAdapterOptions): ChatM
                 (await backend.searchForSystemPrompt?.(query, bookHash, {
                   topK: getTopKForChunkCount(stats?.chunkCount ?? 0, settings),
                   spoilerBoundPosition: settings.spoilerProtection ? currentPage : undefined,
+                  sectionIndex,
                 })) ?? [];
               aiLogger.chat.context(chunks.length, chunks.map((c) => c.text).join('').length);
               sourceStore.replace(turnId, chunksToRetrieved(chunks));
@@ -160,7 +176,12 @@ function buildReedySystemPrompt(
   bookTitle: string,
   authorName: string,
   _currentPage: number,
+  sectionIndex?: number,
 ): string {
+  const chapterScope =
+    sectionIndex !== undefined
+      ? '\n\nThis chat is scoped to the current chapter: every lookupPassage result comes from that chapter only. Do not claim to have searched the rest of the book.'
+      : '';
   return `You are Reedy, an AI reading assistant. The user is reading "${bookTitle}"${authorName ? ` by ${authorName}` : ''}.
 
 You have a \`lookupPassage\` tool that searches the user's book by query and returns passages with CFI anchors. Call it whenever the user asks about book content.
@@ -173,7 +194,7 @@ Tool results have a \`status\` field. React per status:
   - 'empty_index'     : tell the user "this book contains no extractable text (it may be an image-only PDF or scanned book) so Reedy can't answer questions about its content."
   - 'stale_index'     : tell the user "the index for this book uses a different embedding model than your current setting; re-index from settings to use Reedy with the new model."
   - 'degraded'        : answer with what you got; mention "vector search was temporarily unavailable, results are from text matching only."
-  - 'budget_exceeded' : finalize your answer with the passages you already have; do not call lookupPassage again this turn.`;
+  - 'budget_exceeded' : finalize your answer with the passages you already have; do not call lookupPassage again this turn.${chapterScope}`;
 }
 
 function chunksToRetrieved(chunks: ScoredChunk[]): RetrievedChunk[] {

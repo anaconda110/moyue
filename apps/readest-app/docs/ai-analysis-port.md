@@ -62,7 +62,7 @@ dataset/match types (`AiNovelReaderV2Dataset`,
 and pass it in. That needs a Tauri/`fetch`-based loader plus a file-picker in
 settings; neither exists yet, so this milestone deliberately does not add one.
 
-### `sectionIndex` stops at the legacy path
+### `sectionIndex` chapter scope
 
 `SearchOptions.sectionIndex` (chapter-scoped retrieval for "chat about this
 chapter") is wired through `aiStore.hybridSearch` → `ragService.hybridSearch` →
@@ -75,9 +75,14 @@ Reedy side of chapter scoping and `TauriChatAdapter.consumeSectionIndex` were
 left out. Nothing in milestone 1 calls them: chapter analysis reads the section
 document directly instead of the retrieval index.
 
-**Milestone 2:** add `sectionIndex` to `services/reedy/retrieval/BookRetriever`
-(`RetrieveArgs`) and `tools/lookupPassage.ts`, then restore
-`consumeSectionIndex` in `TauriChatAdapter` and `buildLookupTool`.
+**Milestone 2 (done):** `sectionIndex` now reaches Reedy as well —
+`ReedyDb.hybridSearch` filters both the vector and the FTS path,
+`BookRetriever.RetrieveArgs` and the `lookupPassage` schema carry it (a
+turn-level pin from `TauriChatAdapter.consumeSectionIndex` wins over the
+model's own value and joins the dedupe key), and the chat shows a
+whole-book/this-chapter toggle that feeds it. Still open: the agent-runtime
+chat (`ReedyAssistant` → `tools/builtins/lookupPassage.ts`) has no scope
+toggle of its own, and `BookIndexer`'s phase union is unchanged.
 
 ### Reedy index progress phases
 

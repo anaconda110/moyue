@@ -68,6 +68,97 @@ describe('buildLookupTool', () => {
     });
   });
 
+  describe('chapter scope', () => {
+    it('forwards a model-provided sectionIndex to the retriever', async () => {
+      const seen: Array<number | undefined> = [];
+      const retriever = {
+        search: vi.fn(async (args: { sectionIndex?: number }) => {
+          seen.push(args.sectionIndex);
+          return { passages: [passage('p1', 'hello')], status: 'ok' as const };
+        }),
+      } as unknown as BookRetriever;
+      const tool = buildLookupTool({
+        bookHash: 'bk1',
+        retriever,
+        activeEmbeddingModel: model,
+        turnState,
+      });
+      await runExecute(tool, { query: 'foo', topK: 3, sectionIndex: 4 });
+      expect(seen).toEqual([4]);
+    });
+
+    it('pins every call to the turn-level sectionIndex, overriding the model', async () => {
+      const seen: Array<number | undefined> = [];
+      const retriever = {
+        search: vi.fn(async (args: { sectionIndex?: number }) => {
+          seen.push(args.sectionIndex);
+          return { passages: [passage('p1', 'hello')], status: 'ok' as const };
+        }),
+      } as unknown as BookRetriever;
+      const tool = buildLookupTool({
+        bookHash: 'bk1',
+        retriever,
+        activeEmbeddingModel: model,
+        turnState,
+        sectionIndex: 2,
+      });
+      await runExecute(tool, { query: 'foo', topK: 3, sectionIndex: 9 });
+      expect(seen).toEqual([2]);
+    });
+
+    it('keeps a book-wide lookup when no scope is set', async () => {
+      const seen: Array<number | undefined> = [];
+      const retriever = {
+        search: vi.fn(async (args: { sectionIndex?: number }) => {
+          seen.push(args.sectionIndex);
+          return { passages: [passage('p1', 'hello')], status: 'ok' as const };
+        }),
+      } as unknown as BookRetriever;
+      const tool = buildLookupTool({
+        bookHash: 'bk1',
+        retriever,
+        activeEmbeddingModel: model,
+        turnState,
+      });
+      await runExecute(tool, { query: 'foo', topK: 3 });
+      expect(seen).toEqual([undefined]);
+    });
+
+    it('does not dedupe across different chapter scopes', async () => {
+      let calls = 0;
+      const retriever = fakeRetriever(async () => {
+        calls++;
+        return { passages: [passage('p1', 'hello')], status: 'ok' };
+      });
+      const toolA = buildLookupTool({
+        bookHash: 'bk1',
+        retriever,
+        activeEmbeddingModel: model,
+        turnState,
+        sectionIndex: 1,
+      });
+      const toolB = buildLookupTool({
+        bookHash: 'bk1',
+        retriever,
+        activeEmbeddingModel: model,
+        turnState,
+        sectionIndex: 2,
+      });
+      await runExecute(toolA, { query: 'foo', topK: 3 });
+      await runExecute(toolB, { query: 'foo', topK: 3 });
+      expect(calls).toBe(2);
+    });
+
+    it('accepts a non-negative sectionIndex in the input schema only', () => {
+      expect(lookupInputSchema.safeParse({ query: 'q', topK: 3, sectionIndex: 0 }).success).toBe(
+        true,
+      );
+      expect(lookupInputSchema.safeParse({ query: 'q', topK: 3, sectionIndex: -1 }).success).toBe(
+        false,
+      );
+    });
+  });
+
   describe('dedupe', () => {
     it('returns cached: true on a second identical call within the same turn', async () => {
       let calls = 0;
