@@ -3,7 +3,7 @@ import type { LanguageModel, EmbeddingModel } from 'ai';
 import type { AIProvider, AISettings, AITask, AIProviderName } from '../types';
 import { aiLogger } from '../logger';
 import { AI_TIMEOUTS } from '../utils/retry';
-import { getAIFetch, withForcedJsonBody } from '../utils/httpFetch';
+import { getAIFetch, withForcedJsonBody, withThinkingDisabled } from '../utils/httpFetch';
 import { modelIdFor } from './routing';
 
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
@@ -31,6 +31,7 @@ export class OpenRouterProvider implements AIProvider {
   private settings: AISettings;
   private client: ReturnType<typeof createOpenAICompatible>;
   private structuredClient: ReturnType<typeof createOpenAICompatible> | null = null;
+  private analysisClient: ReturnType<typeof createOpenAICompatible> | null = null;
   private baseUrl: string;
   private apiKey: string;
   private httpFetch: typeof fetch;
@@ -66,6 +67,14 @@ export class OpenRouterProvider implements AIProvider {
   }
 
   getModel(task: AITask = 'chat'): LanguageModel {
+    // Analysis runs on reasoning-capable models too. Their reasoning tokens
+    // count against maxOutputTokens, and a long chapter can exhaust the whole
+    // budget before any `content` is emitted, which reads as an empty answer.
+    // Turn reasoning off for analysis only; chat keeps it.
+    if (task === 'analysis') {
+      this.analysisClient ??= this.createClient(withThinkingDisabled(this.httpFetch));
+      return this.analysisClient.chatModel(modelIdFor(this.settings, task));
+    }
     return this.client.chatModel(modelIdFor(this.settings, task));
   }
 
