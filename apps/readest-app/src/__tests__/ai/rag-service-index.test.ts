@@ -5,6 +5,8 @@ import type { AISettings } from '@/services/ai/types';
 
 const aiStoreMock = vi.hoisted(() => ({
   isIndexed: vi.fn(),
+  getMeta: vi.fn(),
+  clearBook: vi.fn(),
   saveChunks: vi.fn(),
   saveBM25Index: vi.fn(),
   saveMeta: vi.fn(),
@@ -37,6 +39,8 @@ const settings = { provider: 'ollama', ollamaEmbeddingModel: 'nomic-embed-text' 
 beforeEach(() => {
   vi.clearAllMocks();
   aiStoreMock.isIndexed.mockResolvedValue(false);
+  aiStoreMock.getMeta.mockResolvedValue(null);
+  aiStoreMock.clearBook.mockResolvedValue(undefined);
   aiStoreMock.saveChunks.mockResolvedValue(undefined);
   aiStoreMock.saveBM25Index.mockResolvedValue(undefined);
   aiStoreMock.saveMeta.mockResolvedValue(undefined);

@@ -43,6 +43,7 @@ function renderSearch(overrides: Partial<ComponentProps<typeof AnalysisSearch>> 
     currentPage: 3,
     spoilerProtection: true,
     indexed: true,
+    indexStale: false,
     isIndexing: false,
     indexProgress: null,
     indexError: null,
@@ -63,6 +64,46 @@ describe('AnalysisSearch', () => {
     expect(screen.getByText('Index this book to enable semantic search')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Start Indexing' }));
     expect(onIndex).toHaveBeenCalled();
+  });
+
+  test('offers to rebuild an index built with another model', () => {
+    const onIndex = vi.fn();
+    renderSearch({ indexed: false, indexStale: true, onIndex });
+
+    expect(
+      screen.getByText('The index uses a different embedding model. Re-index this book to search.'),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Re-index Book' }));
+    expect(onIndex).toHaveBeenCalled();
+  });
+
+  test('offers to rebuild when the search reports a stale index', async () => {
+    const onIndex = vi.fn();
+    renderSearch({
+      backend: backendWith(async () => ({ status: 'stale_index' as const, results: [] })),
+      onIndex,
+    });
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'gate' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-index Book' }));
+    expect(onIndex).toHaveBeenCalled();
+  });
+
+  test('clears a stale result once the index is rebuilt', async () => {
+    const { props, rerender } = renderSearch({
+      backend: backendWith(async () => ({ status: 'stale_index' as const, results: [] })),
+    });
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'gate' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await screen.findByRole('button', { name: 'Re-index Book' });
+
+    rerender(<AnalysisSearch {...props} isIndexing />);
+    rerender(<AnalysisSearch {...props} indexed indexStale={false} />);
+
+    expect(await screen.findByText('Enter a query to search semantically')).toBeTruthy();
   });
 
   test('runs the query against the backend and shows the passages', async () => {

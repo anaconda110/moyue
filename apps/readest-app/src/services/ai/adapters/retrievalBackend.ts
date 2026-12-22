@@ -17,6 +17,8 @@ export interface IndexStats {
   embeddingModel: string;
   embeddingDim: number;
   error?: string | null;
+  /** The stored vectors were built with another model than the one selected now. */
+  stale?: boolean;
 }
 
 export interface SearchBookResult {

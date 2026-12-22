@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import AnalysisView from '@/app/reader/components/notebook/AnalysisView';
+import type { IndexStats } from '@/services/ai/adapters/retrievalBackend';
 import type { AIAnalysisReport } from '@/services/ai/types';
 
 const BOOK_HASH = 'bookhash';
@@ -34,6 +35,7 @@ const h = vi.hoisted(() => ({
   } as Record<string, unknown>,
   goTo: vi.fn(),
   isIndexed: vi.fn(async () => true),
+  getIndexStats: vi.fn(async (): Promise<IndexStats | null> => null),
   indexBook: vi.fn(
     async (
       _doc: unknown,
@@ -117,6 +119,7 @@ vi.mock('@/services/ai/adapters', () => ({
   selectBackend: () => ({
     kind: 'legacy-idb',
     isIndexed: h.isIndexed,
+    getIndexStats: h.getIndexStats,
     indexBook: h.indexBook,
     clearBook: vi.fn(),
     searchBook: vi.fn(),
@@ -171,6 +174,7 @@ beforeEach(() => {
   h.loadedBooks = { [BOOK_HASH]: true };
   h.loadingBooks = {};
   h.isIndexed.mockResolvedValue(true);
+  h.getIndexStats.mockResolvedValue(null);
   h.loadReports.mockClear();
   h.startAnalysis.mockClear();
   h.cancelAnalysis.mockClear();
@@ -261,6 +265,31 @@ describe('AnalysisView', () => {
       BOOK_HASH,
       expect.objectContaining({ onProgress: expect.any(Function) }),
     );
+    await screen.findByText('No analysis yet');
+  });
+
+  test('asks to rebuild an index built with another embedding model', async () => {
+    h.isIndexed.mockResolvedValue(false);
+    h.getIndexStats.mockResolvedValue({
+      indexed: false,
+      status: 'indexed',
+      chunkCount: 5,
+      embeddingModel: 'previous-model',
+      embeddingDim: 0,
+      stale: true,
+    });
+    renderView();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Book Analysis' }));
+
+    expect(
+      await screen.findByText(
+        'The index uses a different embedding model. Re-index this book to search.',
+      ),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Re-index Book' }));
+
+    await waitFor(() => expect(h.indexBook).toHaveBeenCalled());
     await screen.findByText('No analysis yet');
   });
 
