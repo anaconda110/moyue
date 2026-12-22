@@ -5,6 +5,7 @@ import {
   DEFAULT_POLICY,
   buildPromptContext,
   createBookMemoryLayer,
+  createNotebookMemoryLayer,
   createPolicyLayer,
   createReadingLayer,
   createSkillLayer,
@@ -222,6 +223,37 @@ describe('buildPromptContext', () => {
     });
     // The first three truncations should match the plan ordering.
     expect(ctx.truncated.slice(0, 3)).toEqual(['toolCatalog', 'reading', 'bookMemory']);
+  });
+
+  it('drops an empty layer from the shrink pass instead of reporting it truncated', () => {
+    const ctx = buildPromptContext({
+      model: fakeModel({ contextWindow: 120, reservedOutput: 16 }),
+      layers: [
+        createPolicyLayer('P'),
+        createReadingLayer(readingSnap),
+        createToolCatalogLayer([tinyTool('a', 'aaaa '.repeat(200))]),
+        createNotebookMemoryLayer(() => ({ notebookMarkdown: '' })),
+      ],
+      safetyMarginTokens: 4,
+    });
+    // Nothing to shrink means nothing to report: an empty notebook is not
+    // a truncation, and bumping it would never make the prompt smaller.
+    expect(ctx.truncated).not.toContain('notebookMemory');
+    expect(ctx.usedTokens).toBeLessThanOrEqual(ctx.totalBudget);
+  });
+
+  it('shrinks the notebook before book memory', () => {
+    const ctx = buildPromptContext({
+      model: fakeModel({ contextWindow: 300, reservedOutput: 16 }),
+      layers: [
+        createPolicyLayer('P'),
+        createNotebookMemoryLayer(() => ({ notebookMarkdown: 'notebook '.repeat(100) })),
+        createBookMemoryLayer(() => 'book memory '.repeat(100)),
+      ],
+      safetyMarginTokens: 4,
+    });
+    expect(ctx.truncated[0]).toBe('notebookMemory');
+    expect(ctx.usedTokens).toBeLessThanOrEqual(ctx.totalBudget);
   });
 
   it('never shrinks Policy or Skill even under heavy budget pressure', () => {

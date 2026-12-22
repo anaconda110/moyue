@@ -10,5 +10,12 @@ export { createToolCatalogLayer } from './layers/ToolCatalogLayer';
 export {
   createBookMemoryLayer,
   createUserMemoryLayer,
+  createNotebookMemoryLayer,
+  composeNotebookMemory,
+  truncateNotebookMarkdown,
+  formatBookDigest,
+  NOTEBOOK_MEMORY_MAX_TOKENS,
   type MemoryProvider,
+  type NotebookMemoryInput,
+  type NotebookMemoryProvider,
 } from './layers/MemoryLayers';

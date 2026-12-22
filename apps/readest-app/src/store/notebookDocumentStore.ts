@@ -86,6 +86,16 @@ const createSession = (
   selectionEnd: durableContent.length,
 });
 
+/**
+ * The live Markdown for a book, including edits the coordinator has not
+ * saved yet. Returns null when this book has no session, so callers can fall
+ * back to the durable Notebook record instead of treating it as empty.
+ */
+export const getNotebookMarkdown = (bookHash: string): string | null => {
+  const session = useNotebookDocumentStore.getState().sessions[bookHash];
+  return session ? session.content : null;
+};
+
 export const useNotebookDocumentStore = create<NotebookDocumentState>((set, get) => ({
   sessions: {},
   hydrate: (bookHash, durableContent, durableUpdatedAt, recoveryContent) =>

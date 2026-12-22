@@ -3,7 +3,7 @@ import type { TextStreamPart, ToolSet } from 'ai';
 import type { ChatModelAdapter, ChatModelRunResult } from '@assistant-ui/react';
 import { getAIProvider } from '../providers';
 import { aiLogger } from '../logger';
-import { buildSystemPrompt } from '../prompts';
+import { buildSystemPrompt, readerContextSection } from '../prompts';
 import { getTopKForChunkCount } from '../rag/topK';
 import type { AISettings, ScoredChunk } from '../types';
 import type { RetrievalBackend } from './retrievalBackend';
@@ -30,6 +30,12 @@ export interface TauriAdapterOptions {
    * undefined (or no callback) searches the whole book.
    */
   consumeSectionIndex?: () => number | undefined;
+  /**
+   * The reader's Notebook Markdown plus this book's digest, already composed
+   * for the prompt. Read once per turn so edits made between turns are
+   * picked up. Returns null when the reader has neither.
+   */
+  getReaderContext?: () => string | null;
   /** Called when a new turn starts so the UI can switch its subscription. */
   onTurnStart?: (turnId: string) => void;
 }
@@ -61,11 +67,14 @@ export function createTauriAdapter(getOptions: () => TauriAdapterOptions): ChatM
         currentPage,
         backend,
         sourceStore,
+        getReaderContext,
         onTurnStart,
       } = options;
       // One read per turn: the scope the user picked when they sent this
       // message, so moving to another chapter mid-chat does not rewrite it.
       const sectionIndex = options.consumeSectionIndex?.();
+
+      const readerContext = getReaderContext?.() ?? null;
 
       // A fresh per-turn id so the source store can key this turn's
       // citations independently of any prior turn. We expose it via
@@ -113,6 +122,7 @@ export function createTauriAdapter(getOptions: () => TauriAdapterOptions): ChatM
             authorName,
             currentPage,
             sectionIndex,
+            readerContext,
           );
           const result = streamText({
             model: provider.getModel('chat'),
@@ -146,7 +156,13 @@ export function createTauriAdapter(getOptions: () => TauriAdapterOptions): ChatM
             }
           }
 
-          const systemPrompt = buildSystemPrompt(bookTitle, authorName, chunks, currentPage);
+          const systemPrompt = buildSystemPrompt(
+            bookTitle,
+            authorName,
+            chunks,
+            currentPage,
+            readerContext,
+          );
 
           const provider = getAIProvider(settings);
           const result = streamText({
@@ -176,7 +192,8 @@ function buildReedySystemPrompt(
   bookTitle: string,
   authorName: string,
   _currentPage: number,
-  sectionIndex?: number,
+  sectionIndex: number | undefined,
+  readerContext: string | null,
 ): string {
   const chapterScope =
     sectionIndex !== undefined
@@ -194,7 +211,7 @@ Tool results have a \`status\` field. React per status:
   - 'empty_index'     : tell the user "this book contains no extractable text (it may be an image-only PDF or scanned book) so Reedy can't answer questions about its content."
   - 'stale_index'     : tell the user "the index for this book uses a different embedding model than your current setting; re-index from settings to use Reedy with the new model."
   - 'degraded'        : answer with what you got; mention "vector search was temporarily unavailable, results are from text matching only."
-  - 'budget_exceeded' : finalize your answer with the passages you already have; do not call lookupPassage again this turn.${chapterScope}`;
+  - 'budget_exceeded' : finalize your answer with the passages you already have; do not call lookupPassage again this turn.${chapterScope}${readerContextSection(readerContext)}`;
 }
 
 function chunksToRetrieved(chunks: ScoredChunk[]): RetrievedChunk[] {

@@ -179,6 +179,35 @@ describe('TauriChatAdapter wiring (M1.11)', () => {
     expect(populatedTurns.length).toBe(1);
   });
 
+  // The Notebook and digest reach the model on either backend, fenced so the
+  // model can tell the reader's own writing from book passages.
+  it.each([
+    ['Reedy', () => fakeReedy()],
+    ['legacy', () => fakeLegacy()],
+  ])('%s backend: the system prompt carries the reader context', async (_name, makeBackend) => {
+    const adapter = createTauriAdapter(() => ({
+      settings: baseSettings,
+      bookHash: 'bk1',
+      bookTitle: 'Title',
+      authorName: 'Author',
+      currentPage: 0,
+      backend: makeBackend(),
+      sourceStore: new ReedySourceStore(),
+      getReaderContext: () => '<notebook>\n- my note about the rabbit\n</notebook>',
+    }));
+
+    await drainRun(
+      adapter.run({
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'rabbit' }] }],
+        abortSignal: undefined,
+      } as unknown as Parameters<typeof adapter.run>[0]) as AsyncIterable<unknown>,
+    );
+
+    const call = streamTextMock.mock.calls[0]![0] as RunCall;
+    expect(call.system).toContain('<READER_CONTEXT>');
+    expect(call.system).toContain('my note about the rabbit');
+  });
+
   // The reader's own key goes from their device to the provider, not
   // through a Readest server route.
   it('legacy backend with AI Gateway: streams from the provider, fetching nothing itself', async () => {

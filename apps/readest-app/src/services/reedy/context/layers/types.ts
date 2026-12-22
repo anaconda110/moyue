@@ -20,7 +20,12 @@ export interface PromptLayer {
   readonly shrinkPriority: number;
   /** True for layers that may be shrunk or dropped under budget pressure. */
   readonly expendable: boolean;
-  /** Full content. May return null to indicate "nothing to render at all". */
+  /**
+   * Full content. May return null to indicate "nothing to render at all";
+   * the builder then leaves this layer out of the shrink pass too, so an
+   * empty layer is never reported as truncated. Layers that carry bulk
+   * user content (the Notebook) cap it themselves and mark the cut.
+   */
   render(): string | null;
   /**
    * Shorter form for shrink level >= 1, or null when the layer should be
