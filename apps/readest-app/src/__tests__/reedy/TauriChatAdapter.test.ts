@@ -246,6 +246,96 @@ describe('TauriChatAdapter wiring (M1.11)', () => {
     ).rejects.toThrow('Unauthorized');
   });
 
+  it('Reedy backend: consumes the queued chapter scope once per turn', async () => {
+    const sourceStore = new ReedySourceStore();
+    const backend = fakeReedy();
+    const consumeSectionIndex = vi
+      .fn<() => number | undefined>()
+      .mockReturnValueOnce(3)
+      .mockReturnValue(undefined);
+    const adapter = createTauriAdapter(() => ({
+      settings: baseSettings,
+      bookHash: 'bk1',
+      bookTitle: 'Title',
+      authorName: 'Author',
+      currentPage: 0,
+      backend,
+      sourceStore,
+      consumeSectionIndex,
+    }));
+
+    for (const text of ['first', 'second']) {
+      await drainRun(
+        adapter.run({
+          messages: [{ role: 'user', content: [{ type: 'text', text }] }],
+          abortSignal: undefined,
+        } as unknown as Parameters<typeof adapter.run>[0]) as AsyncIterable<unknown>,
+      );
+    }
+
+    expect(consumeSectionIndex).toHaveBeenCalledTimes(2);
+    const [scoped, unscoped] = vi.mocked(backend.buildLookupTool!).mock.calls;
+    expect(scoped![0]).toEqual(expect.objectContaining({ sectionIndex: 3 }));
+    expect(unscoped![0]).toEqual(expect.objectContaining({ sectionIndex: undefined }));
+    // The model is told the scope, so it doesn't promise a whole-book answer.
+    const [firstCall, secondCall] = streamTextMock.mock.calls;
+    expect((firstCall![0] as RunCall).system).toMatch(/scoped to the current chapter/);
+    expect((secondCall![0] as RunCall).system).not.toMatch(/scoped to the current chapter/);
+  });
+
+  it('legacy backend: passes the queued chapter scope to the system-prompt search', async () => {
+    const backend = fakeLegacy();
+    const adapter = createTauriAdapter(() => ({
+      settings: { ...baseSettings, reedy: { enabled: false }, provider: 'ollama' },
+      bookHash: 'bk1',
+      bookTitle: 'Title',
+      authorName: 'Author',
+      currentPage: 0,
+      backend,
+      sourceStore: new ReedySourceStore(),
+      consumeSectionIndex: () => 2,
+    }));
+
+    await drainRun(
+      adapter.run({
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'rabbit' }] }],
+        abortSignal: undefined,
+      } as unknown as Parameters<typeof adapter.run>[0]) as AsyncIterable<unknown>,
+    );
+
+    expect(backend.searchForSystemPrompt).toHaveBeenCalledWith(
+      'rabbit',
+      'bk1',
+      expect.objectContaining({ sectionIndex: 2 }),
+    );
+  });
+
+  it('leaves the search book-wide when the host queues no chapter scope', async () => {
+    const backend = fakeLegacy();
+    const adapter = createTauriAdapter(() => ({
+      settings: { ...baseSettings, reedy: { enabled: false }, provider: 'ollama' },
+      bookHash: 'bk1',
+      bookTitle: 'Title',
+      authorName: 'Author',
+      currentPage: 0,
+      backend,
+      sourceStore: new ReedySourceStore(),
+    }));
+
+    await drainRun(
+      adapter.run({
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'rabbit' }] }],
+        abortSignal: undefined,
+      } as unknown as Parameters<typeof adapter.run>[0]) as AsyncIterable<unknown>,
+    );
+
+    expect(backend.searchForSystemPrompt).toHaveBeenCalledWith(
+      'rabbit',
+      'bk1',
+      expect.objectContaining({ sectionIndex: undefined }),
+    );
+  });
+
   it('onTurnStart fires synchronously before the stream begins so the UI can subscribe', async () => {
     const sourceStore = new ReedySourceStore();
     const backend = fakeReedy();

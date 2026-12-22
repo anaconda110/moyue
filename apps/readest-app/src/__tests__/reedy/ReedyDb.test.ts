@@ -488,5 +488,59 @@ describe('ReedyDb', () => {
       });
       for (const r of res) expect(r.positionIndex).toBeLessThanOrEqual(1);
     });
+
+    describe('sectionIndex scope', () => {
+      // Later chapters carry the same vocabulary as chapter 0, so only the
+      // section filter can keep them out of either path.
+      beforeEach(async () => {
+        const later: ChunkRow[] = [
+          { ...chunk('a5', 'bookA', 4, 'apple banana cherry'), sectionIndex: 1 },
+          { ...chunk('a6', 'bookA', 5, 'apple banana cherry'), sectionIndex: 2 },
+        ];
+        await reedy.insertChunks(later);
+        await reedy.insertEmbeddings([
+          // Aligned with the query vector, so the vector path would surface
+          // them without the filter.
+          { chunkId: 'a5', bookHash: 'bookA', embedding: unitVec([1, 0, 0, 0]) },
+          { chunkId: 'a6', bookHash: 'bookA', embedding: unitVec([1, 0, 0, 0]) },
+        ]);
+      });
+
+      it('filters both the vector and the FTS path to sectionIndex', async () => {
+        const res = await reedy.hybridSearch({
+          bookHash: 'bookA',
+          queryText: 'apple',
+          queryEmbedding: unitVec([1, 0, 0, 0]),
+          k: 5,
+          sectionIndex: 1,
+        });
+        expect(res.length).toBeGreaterThan(0);
+        for (const r of res) expect(r.sectionIndex).toBe(1);
+        expect(res.map((r) => r.id)).toEqual(['a5']);
+      });
+
+      it('returns nothing for a section with no chunks', async () => {
+        const res = await reedy.hybridSearch({
+          bookHash: 'bookA',
+          queryText: 'apple',
+          queryEmbedding: unitVec([1, 0, 0, 0]),
+          k: 5,
+          sectionIndex: 7,
+        });
+        expect(res).toEqual([]);
+      });
+
+      it('leaves the unscoped result set unchanged', async () => {
+        const res = await reedy.hybridSearch({
+          bookHash: 'bookA',
+          queryText: 'apple',
+          queryEmbedding: unitVec([1, 0, 0, 0]),
+          k: 5,
+        });
+        const sections = new Set(res.map((r) => r.sectionIndex));
+        expect(sections.has(0)).toBe(true);
+        expect(sections.size).toBeGreaterThan(1);
+      });
+    });
   });
 });

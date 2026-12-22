@@ -201,20 +201,26 @@ async function generateChapterAnalysis(
     cfi: section.cfi,
   };
 
-  const { text } = await withTimeout(
+  const { text, finishReason } = await withTimeout(
     generateText({
       model: getAIProvider(context.settings).getModel('analysis'),
       system: buildSystemPrompt(language),
       prompt: buildChapterPrompt(bookTitle, authorName, chapterTitle, 'S1', chapterText, truncated),
       temperature: 0.2,
-      maxOutputTokens: 2400,
+      maxOutputTokens: 8000,
       maxRetries: 1,
       abortSignal: signal,
     }),
     AI_TIMEOUTS.ANALYSIS_CALL,
     'The analysis request timed out. Try again or use a faster model.',
   );
-  if (!text.trim()) throw new Error('The AI provider returned an empty chapter analysis.');
+  if (!text.trim()) {
+    throw new Error(
+      finishReason === 'length'
+        ? 'The model hit its output token limit before writing the chapter analysis. Try a model without long reasoning or raise the token budget.'
+        : 'The AI provider returned an empty chapter analysis.',
+    );
+  }
 
   return {
     content: text.trim(),
@@ -294,20 +300,26 @@ async function generateBookAnalysis(
       : 'The whole indexed book was eligible for retrieval.';
   const coverage = `${sources.length} passages were retrieved across ${queries.length} focused searches. ${spoilerNote}${degraded ? ' Vector search was unavailable for at least one query; text matching supplied part of the evidence.' : ''}`;
 
-  const { text } = await withTimeout(
+  const { text, finishReason } = await withTimeout(
     generateText({
       model: getAIProvider(context.settings).getModel('analysis'),
       system: buildSystemPrompt(language),
       prompt: buildBookPrompt(context.bookTitle, context.authorName, sources, coverage),
       temperature: 0.2,
-      maxOutputTokens: 3000,
+      maxOutputTokens: 8000,
       maxRetries: 1,
       abortSignal: signal,
     }),
     AI_TIMEOUTS.ANALYSIS_CALL,
     'The analysis request timed out. Try again or use a faster model.',
   );
-  if (!text.trim()) throw new Error('The AI provider returned an empty whole-book analysis.');
+  if (!text.trim()) {
+    throw new Error(
+      finishReason === 'length'
+        ? 'The model hit its output token limit before writing the whole-book analysis. Try a model without long reasoning or raise the token budget.'
+        : 'The AI provider returned an empty whole-book analysis.',
+    );
+  }
 
   return { content: text.trim(), model, sources, coverage };
 }

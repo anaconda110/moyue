@@ -1,5 +1,11 @@
 import type { BookDoc } from '@/libs/document';
-import { hybridSearch, indexBook as ragIndexBook, isBookIndexed } from '../ragService';
+import {
+  getConfiguredEmbeddingModelId,
+  hybridSearch,
+  indexBook as ragIndexBook,
+  isBookIndexed,
+  isIndexStale,
+} from '../ragService';
 import { aiStore } from '../storage/aiStore';
 import type { AISettings, ScoredChunk } from '../types';
 import type {
@@ -22,19 +28,21 @@ export class LegacyIdbBackend implements RetrievalBackend {
   constructor(private readonly settings: AISettings) {}
 
   isIndexed(bookHash: string): Promise<boolean> {
-    return isBookIndexed(bookHash);
+    return isBookIndexed(bookHash, this.settings);
   }
 
   async getIndexStats(bookHash: string) {
     const meta = await aiStore.getMeta(bookHash);
     if (!meta) return null;
+    const stale = isIndexStale(meta, this.settings);
     return {
-      indexed: meta.totalChunks > 0,
+      indexed: meta.totalChunks > 0 && !stale,
       status: meta.totalChunks > 0 ? ('indexed' as const) : ('not_indexed' as const),
       chunkCount: meta.totalChunks,
       embeddingModel: meta.embeddingModel,
       embeddingDim: 0,
       error: null,
+      stale,
     };
   }
 
@@ -61,6 +69,14 @@ export class LegacyIdbBackend implements RetrievalBackend {
     bookHash: string,
     options: SearchOptions,
   ): Promise<SearchBookResponse> {
+    const meta = await aiStore.getMeta(bookHash);
+    if (isIndexStale(meta, this.settings)) {
+      return {
+        status: 'stale_index',
+        reason: `${getConfiguredEmbeddingModelId(this.settings)} is selected but this book was indexed with ${meta!.embeddingModel}; re-index required`,
+        results: [],
+      };
+    }
     const chunks = await hybridSearch(
       bookHash,
       query,

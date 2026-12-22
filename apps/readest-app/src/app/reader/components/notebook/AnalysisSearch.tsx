@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { BookOpenIcon, Loader2Icon, RotateCwIcon, SearchIcon } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,8 @@ interface AnalysisSearchProps {
   spoilerProtection: boolean;
   /** Index state is owned by the parent so switching scopes keeps it. */
   indexed: boolean;
+  /** The index was built with another embedding model and must be rebuilt. */
+  indexStale: boolean;
   isIndexing: boolean;
   indexProgress: EmbeddingProgress | null;
   indexError: string | null;
@@ -37,6 +39,7 @@ export const AnalysisSearch: React.FC<AnalysisSearchProps> = ({
   currentPage,
   spoilerProtection,
   indexed,
+  indexStale,
   isIndexing,
   indexProgress,
   indexError,
@@ -51,6 +54,15 @@ export const AnalysisSearch: React.FC<AnalysisSearchProps> = ({
     ReturnType<RetrievalBackend['searchBook']>
   > | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // A rebuild replaces the index the previous result came from, so drop that
+  // result (including a stale_index verdict) instead of showing it again.
+  useEffect(() => {
+    if (!isIndexing) return;
+    setResponse(null);
+    setHasSearched(false);
+    setError(null);
+  }, [isIndexing]);
 
   const handleSearch = useCallback(
     async (event: React.FormEvent<HTMLFormElement>) => {
@@ -140,6 +152,8 @@ export const AnalysisSearch: React.FC<AnalysisSearchProps> = ({
           </div>
         ) : error ? (
           <SearchNotice text={error} />
+        ) : indexStale ? (
+          <StaleIndexNotice onIndex={onIndex} />
         ) : !indexed ? (
           <div className='flex flex-col items-center gap-3 px-4 py-6 text-center'>
             <BookOpenIcon className='text-base-content/30 size-7' />
@@ -159,14 +173,7 @@ export const AnalysisSearch: React.FC<AnalysisSearchProps> = ({
             text={_('This book has no extractable text, so search cannot find passages.')}
           />
         ) : response?.status === 'stale_index' ? (
-          <div className='flex flex-col items-center gap-3 px-4 py-6 text-center'>
-            <p className='text-base-content/55 text-sm'>
-              {_('The index uses a different embedding model. Re-index this book to search.')}
-            </p>
-            <Button size='sm' className='h-8 text-xs' onClick={() => void onIndex()}>
-              {_('Re-index Book')}
-            </Button>
-          </div>
+          <StaleIndexNotice onIndex={onIndex} />
         ) : results.length === 0 ? (
           <div className='flex flex-col gap-2'>
             {degraded && <DegradedNotice />}
@@ -209,6 +216,20 @@ function DegradedNotice() {
   return (
     <div className='border-warning/30 bg-warning/10 text-warning rounded-lg border px-3 py-2 text-xs'>
       {_('Vector search is temporarily unavailable. Showing text-match results.')}
+    </div>
+  );
+}
+
+function StaleIndexNotice({ onIndex }: { onIndex: () => void | Promise<void> }) {
+  const _ = useTranslation();
+  return (
+    <div className='flex flex-col items-center gap-3 px-4 py-6 text-center'>
+      <p className='text-base-content/55 text-sm'>
+        {_('The index uses a different embedding model. Re-index this book to search.')}
+      </p>
+      <Button size='sm' className='h-8 text-xs' onClick={() => void onIndex()}>
+        {_('Re-index Book')}
+      </Button>
     </div>
   );
 }

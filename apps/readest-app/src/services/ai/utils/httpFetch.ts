@@ -56,3 +56,27 @@ export const withForcedJsonBody = (baseFetch: typeof fetch): typeof fetch => {
     return baseFetch(input, { ...init, body: JSON.stringify(body) });
   }) as typeof fetch;
 };
+
+/**
+ * Wrap a fetch so every `/chat/completions` JSON body turns reasoning off,
+ * without forcing a JSON response format.
+ *
+ * Analysis calls need this for reasoning models: reasoning tokens are billed
+ * against `maxOutputTokens`, and a long chapter can spend the whole budget
+ * thinking and return a completion whose `content` is empty (or absent) with
+ * `finish_reason: "length"`. The model then looks like it "returned nothing".
+ * Digest calls use {@link withForcedJsonBody} for the same reason plus JSON.
+ */
+export const withThinkingDisabled = (baseFetch: typeof fetch): typeof fetch => {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (typeof init?.body !== 'string') return baseFetch(input, init);
+    let body: Record<string, unknown>;
+    try {
+      body = JSON.parse(init.body) as Record<string, unknown>;
+    } catch {
+      return baseFetch(input, init);
+    }
+    body['thinking'] = { type: 'disabled' };
+    return baseFetch(input, { ...init, body: JSON.stringify(body) });
+  }) as typeof fetch;
+};

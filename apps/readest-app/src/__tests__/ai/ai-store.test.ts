@@ -106,6 +106,18 @@ const createMockIDB = () => {
               });
               return req;
             },
+            getAll: () => {
+              const req: {
+                onsuccess: (() => void) | null;
+                onerror: (() => void) | null;
+                result: RecordObj[];
+              } = { onsuccess: null, onerror: null, result: [] };
+              schedule(() => {
+                req.result = Array.from(def.records.values()).map((r) => ({ ...r }));
+                req.onsuccess?.();
+              });
+              return req;
+            },
             delete: (key: string) => {
               const req: { onsuccess: (() => void) | null; onerror: (() => void) | null } = {
                 onsuccess: null,
@@ -228,7 +240,8 @@ const createMockIDB = () => {
 const mockIDB = createMockIDB();
 vi.stubGlobal('indexedDB', mockIDB);
 
-import type { TextChunk } from '@/services/ai/types';
+import type { AIConversation, AIMessage, TextChunk } from '@/services/ai/types';
+import type { DigestRecord } from '@/services/ai/digest/types';
 import { aiStore } from '@/services/ai/storage/aiStore';
 
 describe('AI Store', () => {
@@ -446,6 +459,80 @@ describe('AI Store', () => {
       // Abort with explicit tx.error
       mockIDB.abortNextTransaction(new Error('QuotaExceededError'));
       await expect(aiStore.clearBookConversations('book-a')).rejects.toThrow('QuotaExceededError');
+    });
+  });
+
+  describe('backup archive', () => {
+    beforeEach(async () => {
+      mockIDB.reset();
+      await aiStore.recoverFromError();
+    });
+
+    const digest: DigestRecord = {
+      kind: 'chapter',
+      id: 'book-a:chapter:0',
+      bookHash: 'book-a',
+      sectionIndex: 0,
+      chapterTitle: 'One',
+      contentHash: 'hash-0',
+      status: 'complete',
+      summary: 'The bridge falls.',
+      characters: [],
+      events: [],
+      foreshadowing: { planted: [], paid: [] },
+      quotes: [],
+      model: 'digest-model',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const conversation: AIConversation = {
+      id: 'conv-a',
+      bookHash: 'book-a',
+      title: 'Chat',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const message: AIMessage = {
+      id: 'msg-a',
+      conversationId: 'conv-a',
+      role: 'user',
+      content: 'What happened?',
+      createdAt: 1,
+    };
+
+    test('exports every stored record and writes it back', async () => {
+      await aiStore.saveDigest(digest);
+      await aiStore.saveConversation(conversation);
+      await aiStore.saveMessage(message);
+
+      const archive = await aiStore.exportAll();
+
+      expect(archive.digests).toEqual([digest]);
+      expect(archive.conversations).toEqual([conversation]);
+      expect(archive.messages).toEqual([message]);
+      expect(archive.reports).toEqual([]);
+
+      await aiStore.clearBookConversations('book-a');
+      expect(await aiStore.getConversations('book-a')).toHaveLength(0);
+
+      await aiStore.importAll(archive);
+
+      expect(await aiStore.getConversations('book-a')).toHaveLength(1);
+      expect(await aiStore.getMessages('conv-a')).toHaveLength(1);
+      expect(await aiStore.getDigests('book-a')).toEqual([digest]);
+    });
+
+    test('restoring the same archive twice keeps one copy', async () => {
+      await aiStore.saveDigest(digest);
+      await aiStore.saveConversation(conversation);
+      await aiStore.saveMessage(message);
+      const archive = await aiStore.exportAll();
+
+      await aiStore.importAll(archive);
+      await aiStore.importAll(archive);
+
+      expect(await aiStore.getConversations('book-a')).toHaveLength(1);
+      expect(await aiStore.getDigests('book-a')).toHaveLength(1);
     });
   });
 });

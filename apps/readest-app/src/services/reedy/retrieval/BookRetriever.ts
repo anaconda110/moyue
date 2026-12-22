@@ -37,6 +37,11 @@ export interface RetrieveArgs {
   bookHash: string;
   query: string;
   k: number;
+  /**
+   * Exact spine section to search, for "chat about this chapter". Omitted
+   * means the whole book, which is the default behaviour.
+   */
+  sectionIndex?: number;
   spoilerBoundPosition?: number;
   activeEmbeddingModel: EmbeddingModel;
   /** Query embedding wall-clock budget. @default 5000 */
@@ -54,7 +59,7 @@ const DEFAULT_EMBEDDING_TIMEOUT_MS = 5000;
  *   2. embeds the user's query with a wall-clock budget; on timeout it
  *      reports `degraded` and falls through to FTS-only fusion;
  *   3. calls hybridSearch (vector cosine + Tantivy FTS + RRF) filtered by
- *      bookHash and spoilerBoundPosition;
+ *      bookHash, sectionIndex and spoilerBoundPosition;
  *   4. shapes ScoredChunk → RetrievedChunk for the tool layer.
  */
 export class BookRetriever {
@@ -103,6 +108,7 @@ export class BookRetriever {
       // can't report one.
       queryEmbedding: embedding ?? new Array(meta.embeddingDim).fill(0),
       k: args.k,
+      sectionIndex: args.sectionIndex,
       spoilerBoundPosition: args.spoilerBoundPosition,
     });
 
