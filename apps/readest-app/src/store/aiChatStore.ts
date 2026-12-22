@@ -12,7 +12,7 @@ interface AIChatState {
   /** A question handed over from the digest or an analysis report. */
   pendingComposerText: string | null;
 
-  loadConversations: (bookHash: string) => Promise<void>;
+  loadConversations: (bookHash: string, options?: { reload?: boolean }) => Promise<void>;
   setActiveConversation: (id: string | null) => Promise<void>;
   createConversation: (bookHash: string, title: string) => Promise<string>;
   addMessage: (message: Omit<AIMessage, 'id' | 'createdAt'>) => Promise<void>;
@@ -36,8 +36,8 @@ export const useAIChatStore = create<AIChatState>((set, get) => ({
   currentBookHash: null,
   pendingComposerText: null,
 
-  loadConversations: async (bookHash: string) => {
-    if (get().currentBookHash === bookHash && get().conversations.length > 0) {
+  loadConversations: async (bookHash, options) => {
+    if (!options?.reload && get().currentBookHash === bookHash && get().conversations.length > 0) {
       return;
     }
     set({ isLoadingHistory: true });

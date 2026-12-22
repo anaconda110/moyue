@@ -32,6 +32,7 @@ import {
 import { getAnalysisReportId } from '@/services/ai/analysisService';
 import { askInChat } from '@/services/ai/askInChat';
 import type { DigestStyle } from '@/services/ai/digest/types';
+import { syncBookAIData } from '@/services/ai/sync';
 import type {
   AIAnalysisKind,
   AIAnalysisReport,
@@ -39,6 +40,7 @@ import type {
   EmbeddingProgress,
 } from '@/services/ai/types';
 import { useAIAnalysisStore } from '@/store/aiAnalysisStore';
+import { useAIChatStore } from '@/store/aiChatStore';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useBookProgress } from '@/store/readerProgressStore';
 import { useReaderStore } from '@/store/readerStore';
@@ -84,6 +86,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
   const loadedBooks = useAIAnalysisStore((s) => s.loadedBooks);
   const loadingBooks = useAIAnalysisStore((s) => s.loadingBooks);
   const loadReports = useAIAnalysisStore((s) => s.loadReports);
+  const loadDigests = useAIAnalysisStore((s) => s.loadDigests);
   const startAnalysis = useAIAnalysisStore((s) => s.startAnalysis);
   const cancelAnalysis = useAIAnalysisStore((s) => s.cancelAnalysis);
   const deleteReport = useAIAnalysisStore((s) => s.deleteReport);
@@ -154,6 +157,19 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
     if (!bookHash || !bookDoc) return;
     void loadReports(bookHash, { bookTitle, authorName, toc: bookDoc.toc ?? [] });
   }, [authorName, bookDoc, bookHash, bookTitle, loadReports]);
+
+  // Digests, reports and chats come from this device and, through Book Data
+  // sync, from the others: take theirs in when the panel opens, and show what
+  // it brought the moment it lands.
+  useEffect(() => {
+    if (!bookHash || !bookDoc) return;
+    void syncBookAIData(bookKey).then((taken) => {
+      if (!taken) return;
+      void loadReports(bookHash, undefined, { reload: true });
+      void loadDigests(bookHash);
+      void useAIChatStore.getState().loadConversations(bookHash, { reload: true });
+    });
+  }, [bookDoc, bookHash, bookKey, loadDigests, loadReports]);
 
   const handleIndex = useCallback(async () => {
     if (!bookDoc || !backend || isIndexing) return;
@@ -316,7 +332,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ bookKey }) => {
             <h2 className='text-base-content truncate text-sm font-medium' title={scopeTitle}>
               {scopeTitle}
             </h2>
-            <LocalOnlyBadge />
+            <LocalOnlyBadge bookHash={bookHash} />
           </div>
           <div className='flex shrink-0 items-center gap-1'>
             {aiEnabled && busy ? (

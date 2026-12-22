@@ -68,6 +68,7 @@ interface AIAnalysisState {
   loadReports: (
     bookHash: string,
     importContext?: Omit<AiNovelReaderV2ImportContext, 'bookHash'>,
+    options?: { reload?: boolean },
   ) => Promise<void>;
   startAnalysis: (context: Omit<AnalysisRunContext, 'signal'>) => string;
   cancelAnalysis: (reportId: string) => void;
@@ -171,8 +172,8 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
 
   digestRuns: {},
 
-  loadReports: async (bookHash, importContext) => {
-    if (get().loadedBooks[bookHash] || get().loadingBooks[bookHash]) return;
+  loadReports: async (bookHash, importContext, options) => {
+    if (!options?.reload && (get().loadedBooks[bookHash] || get().loadingBooks[bookHash])) return;
     set((state) => ({ loadingBooks: { ...state.loadingBooks, [bookHash]: true } }));
     try {
       if (importContext) {
@@ -191,6 +192,15 @@ export const useAIAnalysisStore = create<AIAnalysisState>((set, get) => ({
       const stored = await aiStore.getAnalysisReports(bookHash);
       const current = get().reports;
       const reports = { ...current };
+      if (options?.reload) {
+        // A sync may have dropped a report another device deleted.
+        const storedIds = new Set(stored.map((report) => report.id));
+        for (const [id, report] of Object.entries(reports)) {
+          if (report.bookHash !== bookHash || storedIds.has(id)) continue;
+          if (report.status === 'queued' || report.status === 'running') continue;
+          delete reports[id];
+        }
+      }
       for (const storedReport of stored) {
         const existing = current[storedReport.id];
         if (existing && (existing.status === 'queued' || existing.status === 'running')) continue;
