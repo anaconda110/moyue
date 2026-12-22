@@ -31,6 +31,7 @@ const createMockIDB = () => {
 
   const stores = new Map<string, StoreDef>();
   let nextTxAbort: { shouldAbort: boolean; error: Error | null } | null = null;
+  let failNextVersionedOpen = false;
 
   const makeDB = () => ({
     objectStoreNames: {
@@ -203,7 +204,10 @@ const createMockIDB = () => {
     abortNextTransaction: (error: Error | null = null) => {
       nextTxAbort = { shouldAbort: true, error };
     },
-    open: vi.fn(() => {
+    failNextVersionedOpen: () => {
+      failNextVersionedOpen = true;
+    },
+    open: vi.fn((_name?: string, version?: number) => {
       const db = makeDB();
       const req: {
         result: ReturnType<typeof makeDB>;
@@ -218,6 +222,15 @@ const createMockIDB = () => {
         onupgradeneeded: null,
         error: null,
       };
+      if (failNextVersionedOpen && version !== undefined) {
+        failNextVersionedOpen = false;
+        req.error = Object.assign(
+          new Error('The requested version is less than the existing version.'),
+          { name: 'VersionError' },
+        );
+        queueMicrotask(() => req.onerror?.());
+        return req;
+      }
       queueMicrotask(() => {
         if (stores.size === 0) {
           req.onupgradeneeded?.({ target: req, oldVersion: 0 });
@@ -603,5 +616,29 @@ describe('AI Store', () => {
         { id: 'conv-x', bookHash: 'book-a', deletedAt: 42 },
       ]);
     });
+  });
+});
+
+describe('AI Store openDB version fallback', () => {
+  test('opens at the existing version when the database is newer', async () => {
+    vi.resetModules();
+    mockIDB.reset();
+    mockIDB.open.mockClear();
+    mockIDB.failNextVersionedOpen();
+
+    const { aiStore: freshStore } = await import('@/services/ai/storage/aiStore');
+    await freshStore.saveMeta({
+      bookHash: 'book-1',
+      bookTitle: 'Book',
+      authorName: 'Author',
+      totalSections: 1,
+      totalChunks: 0,
+      embeddingModel: 'test',
+      lastUpdated: 0,
+    });
+
+    expect(mockIDB.open).toHaveBeenCalledTimes(2);
+    expect(mockIDB.open.mock.calls[0]?.[1]).toBe(6);
+    expect(mockIDB.open.mock.calls[1]?.[1]).toBeUndefined();
   });
 });

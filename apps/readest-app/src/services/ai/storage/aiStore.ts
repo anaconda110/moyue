@@ -90,64 +90,75 @@ class AIStore {
   private async openDB(): Promise<IDBDatabase> {
     if (this.db) return this.db;
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open(DB_NAME, DB_VERSION);
-      request.onerror = () => {
-        aiLogger.store.error('openDB', request.error?.message || 'Unknown error');
-        reject(request.error);
+      const open = (version?: number) => {
+        const request =
+          version === undefined ? indexedDB.open(DB_NAME) : indexedDB.open(DB_NAME, version);
+        request.onerror = () => {
+          // A newer build may have opened this database at a higher version.
+          // IndexedDB refuses to open it at ours, so fall back to the version
+          // the database already has instead of failing every AI feature.
+          if (version !== undefined && request.error?.name === 'VersionError') {
+            open();
+            return;
+          }
+          aiLogger.store.error('openDB', request.error?.message || 'Unknown error');
+          reject(request.error);
+        };
+        request.onsuccess = () => {
+          this.db = request.result;
+          resolve(this.db);
+        };
+        request.onupgradeneeded = (event) => {
+          const db = (event.target as IDBOpenDBRequest).result;
+          const oldVersion = event.oldVersion;
+
+          // force re-indexing on schema changes
+          if (oldVersion > 0 && oldVersion < 2) {
+            if (db.objectStoreNames.contains(CHUNKS_STORE)) db.deleteObjectStore(CHUNKS_STORE);
+            if (db.objectStoreNames.contains(META_STORE)) db.deleteObjectStore(META_STORE);
+            if (db.objectStoreNames.contains(BM25_STORE)) db.deleteObjectStore(BM25_STORE);
+            aiLogger.store.error('migration', 'Clearing old AI stores for re-indexing (v2)');
+          }
+
+          if (!db.objectStoreNames.contains(CHUNKS_STORE)) {
+            const store = db.createObjectStore(CHUNKS_STORE, { keyPath: 'id' });
+            store.createIndex('bookHash', 'bookHash', { unique: false });
+          }
+          if (!db.objectStoreNames.contains(META_STORE))
+            db.createObjectStore(META_STORE, { keyPath: 'bookHash' });
+          if (!db.objectStoreNames.contains(BM25_STORE))
+            db.createObjectStore(BM25_STORE, { keyPath: 'bookHash' });
+
+          // v3: conversation history stores
+          if (!db.objectStoreNames.contains(CONVERSATIONS_STORE)) {
+            const convStore = db.createObjectStore(CONVERSATIONS_STORE, { keyPath: 'id' });
+            convStore.createIndex('bookHash', 'bookHash', { unique: false });
+          }
+          if (!db.objectStoreNames.contains(MESSAGES_STORE)) {
+            const msgStore = db.createObjectStore(MESSAGES_STORE, { keyPath: 'id' });
+            msgStore.createIndex('conversationId', 'conversationId', { unique: false });
+          }
+
+          // v4: durable chapter/book analysis reports
+          if (!db.objectStoreNames.contains(ANALYSIS_REPORTS_STORE)) {
+            const reportStore = db.createObjectStore(ANALYSIS_REPORTS_STORE, { keyPath: 'id' });
+            reportStore.createIndex('bookHash', 'bookHash', { unique: false });
+          }
+
+          // v5: layered chapter/volume/book digests
+          if (!db.objectStoreNames.contains(DIGESTS_STORE)) {
+            const digestStore = db.createObjectStore(DIGESTS_STORE, { keyPath: 'id' });
+            digestStore.createIndex('bookHash', 'bookHash', { unique: false });
+          }
+
+          // v6: deletions to carry to the devices a book's AI data syncs to
+          if (!db.objectStoreNames.contains(TOMBSTONES_STORE)) {
+            const tombstoneStore = db.createObjectStore(TOMBSTONES_STORE, { keyPath: 'id' });
+            tombstoneStore.createIndex('bookHash', 'bookHash', { unique: false });
+          }
+        };
       };
-      request.onsuccess = () => {
-        this.db = request.result;
-        resolve(this.db);
-      };
-      request.onupgradeneeded = (event) => {
-        const db = (event.target as IDBOpenDBRequest).result;
-        const oldVersion = event.oldVersion;
-
-        // force re-indexing on schema changes
-        if (oldVersion > 0 && oldVersion < 2) {
-          if (db.objectStoreNames.contains(CHUNKS_STORE)) db.deleteObjectStore(CHUNKS_STORE);
-          if (db.objectStoreNames.contains(META_STORE)) db.deleteObjectStore(META_STORE);
-          if (db.objectStoreNames.contains(BM25_STORE)) db.deleteObjectStore(BM25_STORE);
-          aiLogger.store.error('migration', 'Clearing old AI stores for re-indexing (v2)');
-        }
-
-        if (!db.objectStoreNames.contains(CHUNKS_STORE)) {
-          const store = db.createObjectStore(CHUNKS_STORE, { keyPath: 'id' });
-          store.createIndex('bookHash', 'bookHash', { unique: false });
-        }
-        if (!db.objectStoreNames.contains(META_STORE))
-          db.createObjectStore(META_STORE, { keyPath: 'bookHash' });
-        if (!db.objectStoreNames.contains(BM25_STORE))
-          db.createObjectStore(BM25_STORE, { keyPath: 'bookHash' });
-
-        // v3: conversation history stores
-        if (!db.objectStoreNames.contains(CONVERSATIONS_STORE)) {
-          const convStore = db.createObjectStore(CONVERSATIONS_STORE, { keyPath: 'id' });
-          convStore.createIndex('bookHash', 'bookHash', { unique: false });
-        }
-        if (!db.objectStoreNames.contains(MESSAGES_STORE)) {
-          const msgStore = db.createObjectStore(MESSAGES_STORE, { keyPath: 'id' });
-          msgStore.createIndex('conversationId', 'conversationId', { unique: false });
-        }
-
-        // v4: durable chapter/book analysis reports
-        if (!db.objectStoreNames.contains(ANALYSIS_REPORTS_STORE)) {
-          const reportStore = db.createObjectStore(ANALYSIS_REPORTS_STORE, { keyPath: 'id' });
-          reportStore.createIndex('bookHash', 'bookHash', { unique: false });
-        }
-
-        // v5: layered chapter/volume/book digests
-        if (!db.objectStoreNames.contains(DIGESTS_STORE)) {
-          const digestStore = db.createObjectStore(DIGESTS_STORE, { keyPath: 'id' });
-          digestStore.createIndex('bookHash', 'bookHash', { unique: false });
-        }
-
-        // v6: deletions to carry to the devices a book's AI data syncs to
-        if (!db.objectStoreNames.contains(TOMBSTONES_STORE)) {
-          const tombstoneStore = db.createObjectStore(TOMBSTONES_STORE, { keyPath: 'id' });
-          tombstoneStore.createIndex('bookHash', 'bookHash', { unique: false });
-        }
-      };
+      open(DB_VERSION);
     });
   }
 
